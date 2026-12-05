@@ -6,6 +6,7 @@
     <meta name="theme-color" content="#101d18">
     <meta name="description" content="Private Touchline Market listing management.">
     <title>Listing Admin | Touchline Market</title>
+    <link rel="manifest" href="manifest.webmanifest">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -31,7 +32,7 @@
         <section class="admin-heading">
             <p class="eyebrow eyebrow-dark">PRIVATE DASHBOARD <span class="heading-line"></span></p>
             <h1>Manage your <em>listings.</em></h1>
-            <p>Update prices, details, availability, and account screenshots.</p>
+            <p>Update prices, details, availability, photos, and account videos.</p>
         </section>
 
         <p class="admin-status" id="admin-status" role="status" aria-live="polite"></p>
@@ -54,16 +55,31 @@
                     <label>Platform<select name="platform" required><option value="PlayStation">PlayStation</option><option value="Xbox">Xbox</option><option value="Mobile">Mobile</option><option value="PC">PC</option></select></label>
                     <label>Squad rating<input name="rating" type="number" min="1" max="9999" required></label>
                     <label>Price<input name="price" type="number" min="0" step="0.01" required></label>
-                    <label>Currency<select name="currency"><option>USD</option><option>NGN</option><option>GBP</option><option>EUR</option></select></label>
+                    <label>Previous price<input name="previous_price" type="number" min="0" step="0.01" placeholder="Set only when price drops"></label>
+                    <label>Currency<select name="currency"><option>NGN</option><option>USD</option><option>GBP</option><option>EUR</option></select></label>
                     <label>Listing badge<input name="tag" maxlength="40" placeholder="Featured, Great value..."></label>
+                    <label>Seller name<input name="seller_name" maxlength="80" placeholder="Seller display name"></label>
+                    <label>Average reply time<input name="seller_reply_time" maxlength="40" placeholder="< 1h"></label>
                     <label>Squad style<input name="condition" maxlength="60" placeholder="Balanced squad"></label>
                     <label>Profile note<input name="record" maxlength="60" placeholder="League-ready"></label>
+                    <label>View count<input name="view_count" type="number" min="0" step="1" value="0"></label>
                     <label>Standout players<input name="players" placeholder="Messi, Mbappé, Bellingham"></label>
                     <label>WhatsApp number<input name="whatsapp_number" inputmode="numeric" pattern="[0-9]{8,15}" placeholder="Country code + number, digits only" required><span class="admin-help">Nigerian local numbers starting with 0 are saved with the 234 country code.</span></label>
                     <label class="admin-field-wide">Description<textarea name="description" rows="3" maxlength="400"></textarea></label>
-                    <label>Status<select name="status"><option value="draft">Draft (private)</option><option value="active">Active (public)</option><option value="sold">Sold (hidden)</option></select></label>
+                    <label class="admin-field-wide">What's included<textarea name="includes" rows="3" placeholder="Account access, linked platform, included items (one per line)"></textarea></label>
+                    <label class="admin-field-wide">Quick questions<textarea name="questions" rows="2" placeholder="Is it still available?&#10;Can you share current screenshots?"></textarea><span class="admin-help">One chip per line. Each opens WhatsApp with that question filled in.</span></label>
+                    <div class="admin-field-wide admin-review-editor">
+                        <p>Buyer review 1</p>
+                        <div class="admin-review-fields"><label>Reviewer<input name="review1_name" maxlength="60"></label><label>Rating (1–5)<input name="review1_rating" type="number" min="1" max="5" step="0.1"></label><label class="admin-field-wide">Review<textarea name="review1_text" rows="2" maxlength="300"></textarea></label></div>
+                    </div>
+                    <div class="admin-field-wide admin-review-editor">
+                        <p>Buyer review 2</p>
+                        <div class="admin-review-fields"><label>Reviewer<input name="review2_name" maxlength="60"></label><label>Rating (1–5)<input name="review2_rating" type="number" min="1" max="5" step="0.1"></label><label class="admin-field-wide">Review<textarea name="review2_text" rows="2" maxlength="300"></textarea></label></div>
+                    </div>
+                    <label>Status<select name="status"><option value="draft">Draft (private)</option><option value="active">Available</option><option value="reserved">Reserved</option><option value="sold">Sold</option></select></label>
+                    <label class="admin-checkbox"><input name="is_new_today" type="checkbox"> Mark as new today</label>
                     <label>Sort order<input name="sort_order" type="number" step="1" value="0"></label>
-                    <label class="admin-field-wide">Account screenshots<input name="images" type="file" accept="image/jpeg,image/png,image/webp" multiple><span class="admin-help">Selecting images replaces this listing's current image set. JPG, PNG, or WebP; max 8 MB each. On your phone, choose photos from your library or camera.</span></label>
+                    <label class="admin-field-wide">Listing photos and videos<input name="images" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" multiple><span class="admin-help">Selecting media replaces the current set. Add up to 3 photos/videos in display order. Photos max 8 MB; videos max 50 MB. Supported: JPG, PNG, WebP, MP4, WebM, MOV.</span></label>
                     <div class="admin-field-wide admin-existing-images" id="existing-images"></div>
                     <div class="admin-form-actions admin-field-wide"><button class="button button-lime" type="submit">Save listing</button><button class="button button-dark" id="delete-listing-button" type="button" hidden>Delete listing</button></div>
                 </form>
@@ -74,9 +90,31 @@
                     <label class="sr-only" for="admin-listing-search">Search your listings</label>
                     <input id="admin-listing-search" type="search" placeholder="Search listings..." autocomplete="off">
                     <label class="sr-only" for="admin-status-filter">Filter by status</label>
-                    <select id="admin-status-filter"><option value="all">All statuses</option><option value="active">Active</option><option value="draft">Draft</option><option value="sold">Sold</option></select>
+                    <select id="admin-status-filter"><option value="all">All statuses</option><option value="active">Available</option><option value="reserved">Reserved</option><option value="draft">Draft</option><option value="sold">Sold</option></select>
                 </div>
                 <div class="admin-listing-rows" id="admin-listing-rows"></div>
+            </section>
+        </div>
+
+        <section class="admin-stats-editor" id="marketplace-stats-panel" aria-labelledby="marketplace-stats-title" hidden>
+            <div class="admin-section-heading"><div><p class="eyebrow eyebrow-dark">VERIFIED FIGURES</p><h2 id="marketplace-stats-title">Marketplace stats</h2></div></div>
+            <form class="admin-form" id="marketplace-settings-form">
+                <label>Completed deals<input name="completed_deals" type="number" min="0" step="1" placeholder="Leave blank until verified"></label>
+                <label>Buyer rating<input name="buyer_rating" type="number" min="0" max="5" step="0.1" placeholder="Leave blank until verified"></label>
+                <label>Number of ratings<input name="buyer_rating_count" type="number" min="0" step="1" value="0"></label>
+                <div class="admin-form-actions admin-field-wide"><button class="button button-dark" type="submit">Save marketplace figures</button><p id="marketplace-settings-status" class="admin-inline-status" role="status" aria-live="polite"></p></div>
+            </form>
+            <p class="admin-help">Only publish verified deal and rating totals. Blank figures appear as a dash on the market.</p>
+        </section>
+
+        <div class="admin-inboxes" id="admin-inboxes" hidden>
+            <section class="admin-inbox">
+                <div class="admin-section-heading"><div><p class="eyebrow eyebrow-dark">BUYER LEADS</p><h2>Squad requests</h2></div><span id="request-count">0</span></div>
+                <div class="admin-message-list" id="squad-request-list"></div>
+            </section>
+            <section class="admin-inbox">
+                <div class="admin-section-heading"><div><p class="eyebrow eyebrow-dark">MARKETPLACE SAFETY</p><h2>Listing reports</h2></div><span id="report-count">0</span></div>
+                <div class="admin-message-list" id="listing-report-list"></div>
             </section>
         </div>
     </main>

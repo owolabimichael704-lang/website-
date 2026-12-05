@@ -6,6 +6,7 @@
     <meta name="theme-color" content="#101d18">
     <meta name="description" content="Browse eFootball account listings, compare squads and platforms, and contact owners directly.">
     <title>The Market | Touchline Market</title>
+    <link rel="manifest" href="manifest.webmanifest">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -28,6 +29,8 @@
             <a href="index.html#how-it-works">How it works</a>
             <a href="index.html#questions">Questions</a>
         </nav>
+        <button class="install-app-button" id="install-app-button" type="button">Add to home screen</button>
+        <span class="install-guidance" id="install-guidance" role="status" aria-live="polite" hidden></span>
         <button class="shortlist-nav" id="shortlist-open" type="button">
             <span>Shortlist</span><span class="nav-count" id="shortlist-count">0</span>
         </button>
@@ -54,16 +57,44 @@
                     <label class="select-wrap"><span class="sr-only">Filter by platform</span>
                         <select id="platform-filter"><option value="all">All platforms</option><option value="PlayStation">PlayStation</option><option value="Xbox">Xbox</option><option value="Mobile">Mobile</option><option value="PC">PC</option></select>
                     </label>
+                    <label class="select-wrap"><span class="sr-only">Filter by listing status</span>
+                        <select id="status-filter"><option value="all">All statuses</option><option value="active">Available</option><option value="reserved">Reserved</option><option value="sold">Sold</option><option value="new-today">New today</option></select>
+                    </label>
                     <label class="select-wrap"><span class="sr-only">Sort listings</span>
-                        <select id="sort-select"><option value="featured">Featured</option><option value="price-low">Price: low to high</option><option value="price-high">Price: high to low</option><option value="rating">Squad rating</option></select>
+                        <select id="sort-select"><option value="featured">Featured</option><option value="newest">Newest first</option><option value="price-low">Price: low to high</option><option value="price-high">Price: high to low</option><option value="rating">Squad rating</option></select>
                     </label>
                     <button class="filter-reset" id="reset-filters" type="button">Reset <span aria-hidden="true">↺</span></button>
                 </div>
             </div>
 
+            <section class="market-stats" aria-label="Marketplace track record">
+                <div><strong id="completed-deals">—</strong><span>completed deals</span></div>
+                <span class="stats-divider" aria-hidden="true"></span>
+                <div><strong id="buyer-rating">—</strong><span>buyer rating</span><small id="buyer-rating-count">No ratings entered</small></div>
+                <span class="stats-note">Figures are set by the marketplace admin.</span>
+            </section>
+
+            <div class="budget-filter-row" aria-label="Filter by budget">
+                <span>Budget</span>
+                <div class="budget-chips" id="budget-filters">
+                    <button type="button" data-budget="all" aria-pressed="true">Any</button>
+                    <button type="button" data-budget="under-30">Under ₦30k</button>
+                    <button type="button" data-budget="30-100">₦30k–₦100k</button>
+                    <button type="button" data-budget="over-100">₦100k+</button>
+                </div>
+            </div>
+
             <div class="results-row"><p><span id="result-count">0</span> accounts <span class="results-divider">/</span> <span class="results-muted">Curated for the next chapter</span></p><p class="currency-note">Prices shown per listing</p></div>
             <p class="market-status" id="market-status" role="status" aria-live="polite" hidden></p>
+            <section class="recent-section" id="recently-viewed-section" aria-labelledby="recently-viewed-title" hidden>
+                <div class="recent-heading"><h2 id="recently-viewed-title">Recently viewed</h2><button type="button" id="clear-recent">Clear</button></div>
+                <div class="recent-list" id="recently-viewed"></div>
+            </section>
             <div class="listing-grid" id="listing-grid" aria-live="polite"></div>
+            <section class="sold-archive" id="sold-archive" aria-labelledby="sold-archive-title">
+                <div class="sold-archive-heading"><div><p class="eyebrow eyebrow-dark">THE DEALS THAT CLOSED</p><h2 id="sold-archive-title">Sold archive</h2></div><span>COMPLETED</span></div>
+                <div class="sold-archive-row" id="sold-archive-row"></div>
+            </section>
             <div class="empty-state" id="empty-state" hidden><span aria-hidden="true">⌕</span><h3>No accounts found.</h3><p>Try another search or clear your filters.</p><button class="button button-dark" id="empty-reset" type="button">Clear filters</button></div>
 
             <aside class="buyer-checklist" aria-labelledby="buyer-checklist-title">
@@ -74,6 +105,16 @@
                 <div><span>04</span><p>This site does not process payments or guarantee transfers. Check the game's rules and understand the risks before proceeding.</p></div>
             </aside>
             <p class="demo-note" id="market-note">The same account1.jpg squad image is used as a sample across these demo listings; names, ratings, and prices are examples, not verified seller offers. Request current in-game proof and verify transfer terms and the game's rules before any purchase.</p>
+        </section>
+
+        <section class="request-section" id="request-squad" aria-labelledby="request-squad-title">
+            <div><p class="eyebrow eyebrow-dark">SCOUTING REQUEST</p><h2 id="request-squad-title">Can't find your <em>squad?</em></h2><p>Tell us the player, platform, and budget you're looking for.</p></div>
+            <form class="request-form" id="request-form">
+                <label>What are you looking for?<textarea name="request_text" rows="3" maxlength="500" placeholder="Maldini 107, PlayStation, ₦50k" required></textarea></label>
+                <label>Your WhatsApp number<input name="contact" type="tel" inputmode="tel" minlength="8" maxlength="24" placeholder="Country code + number" required></label>
+                <button class="button button-dark" type="submit">Send request <span aria-hidden="true">↗</span></button>
+                <p id="request-status" role="status" aria-live="polite"></p>
+            </form>
         </section>
     </main>
 
