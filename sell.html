@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#101d18">
+    <meta name="description" content="Submit your eFootball account to Touchline Market for review.">
+    <title>Sell your account | Touchline Market</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="supabase-config.js"></script>
+    <script src="sell.js" defer></script>
+    <script src="pwa.js" defer></script>
+</head>
+<body id="top">
+    <header class="site-header">
+        <a class="brand" href="index.html#home" aria-label="Touchline Market home">
+            <span class="brand-mark" aria-hidden="true">T<span>.</span></span>
+            <span class="brand-name">TOUCHLINE <small>ACCOUNT MARKET</small></span>
+        </a>
+        <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Open navigation" aria-expanded="false">
+            <span></span><span></span>
+        </button>
+        <nav class="main-nav" id="main-nav" aria-label="Main navigation">
+            <a href="market.html">The market</a>
+            <a href="sell.html" aria-current="page">Sell your account</a>
+            <a href="reviews.html">Buyer reviews</a>
+            <a href="index.html#how-it-works">How it works</a>
+        </nav>
+        <button class="install-app-button" id="install-app-button" type="button">Add to home screen</button>
+        <span class="install-guidance" id="install-guidance" role="status" aria-live="polite" hidden></span>
+    </header>
+
+    <main class="sell-page">
+        <section class="sell-heading">
+            <p class="eyebrow eyebrow-dark">LIST WITH TOUCHLINE <span class="heading-line"></span></p>
+            <h1>Put your squad<br><em>on the market.</em></h1>
+            <p>Your details stay private while we review your submission. Only approved accounts appear in the market.</p>
+        </section>
+        <form class="sell-form" id="sell-form" novalidate>
+            <div class="sell-form-grid">
+                <label>Account name / title
+                    <input name="name" maxlength="90" autocomplete="off" required>
+                </label>
+                <label>Platform
+                    <select name="platform" required>
+                        <option value="">Choose a platform</option>
+                        <option>Mobile</option><option>PlayStation</option><option>Xbox</option><option>PC</option>
+                    </select>
+                </label>
+                <label>Squad rating / collective strength <span class="field-optional">(optional)</span>
+                    <input name="rating" type="number" min="1" max="9999" step="1" inputmode="numeric">
+                </label>
+                <label>Asking price (NGN)
+                    <input name="price" type="number" min="0" max="9999999999" step="0.01" inputmode="decimal" required>
+                </label>
+                <label class="sell-field-wide">Short description <span class="field-optional">(optional)</span>
+                    <textarea name="description" rows="4" maxlength="500"></textarea>
+                </label>
+                <label>Seller full name
+                    <input name="seller_name" maxlength="100" autocomplete="name" required>
+                </label>
+                <label>Seller email
+                    <input name="seller_email" type="email" maxlength="254" autocomplete="email" required>
+                </label>
+                <label class="sell-field-wide">Seller WhatsApp number
+                    <input name="seller_whatsapp" type="tel" inputmode="tel" autocomplete="tel" maxlength="24" placeholder="0811 234 5678 or +234 811 234 5678" required>
+                    <small>We normalize valid Nigerian numbers to international format. Contact details are private while pending.</small>
+                </label>
+                <label class="sell-field-wide">Account images <span>JPG, PNG, or WebP · 1–8 images · max 5 MB each after compression</span>
+                    <input id="sell-images" name="images" type="file" accept="image/jpeg,image/png,image/webp" multiple required>
+                </label>
+                <div class="sell-field-wide image-preview-grid" id="image-previews" aria-live="polite"></div>
+                <label class="sell-field-wide">Account video <span class="field-optional">(optional · one MP4 or WebM, max 50 MB)</span>
+                    <input id="sell-video" name="video" type="file" accept="video/mp4,video/webm">
+                </label>
+            </div>
+            <label class="sell-consent"><input name="ownership_confirmed" type="checkbox" required>
+                <span>I confirm I own this account and the details are correct.</span>
+            </label>
+            <label class="sell-honeypot" aria-hidden="true">Leave this field empty<input name="website" tabindex="-1" autocomplete="off"></label>
+            <div class="sell-submit-row">
+                <button class="button button-lime" id="sell-submit" type="submit">Submit account <span aria-hidden="true">↗</span></button>
+                <div class="upload-progress" id="upload-progress" hidden>
+                    <div class="upload-progress-label"><span id="upload-progress-text">Preparing upload</span><span id="upload-progress-value">0%</span></div>
+                    <progress id="upload-progress-bar" max="100" value="0">0%</progress>
+                </div>
+            </div>
+            <p class="sell-status" id="sell-status" role="status" aria-live="polite"></p>
+        </form>
+        <section class="sell-success" id="sell-success" hidden tabindex="-1" aria-labelledby="sell-success-title">
+            <span aria-hidden="true">✓</span>
+            <h2 id="sell-success-title">Thanks!</h2>
+            <p>Your account was submitted. We'll review it and add it to the market.</p>
+            <a class="button button-dark" href="market.html">Explore the market <span aria-hidden="true">↗</span></a>
+        </section>
+    </main>
+
+    <footer class="site-footer">
+        <a class="brand footer-brand" href="index.html#home"><span class="brand-mark" aria-hidden="true">T<span>.</span></span><span class="brand-name">TOUCHLINE <small>ACCOUNT MARKET</small></span></a>
+        <p>For the love of the game.<br><span>An independent marketplace concept.</span></p>
+        <a href="market.html" class="back-top">Browse the market <span aria-hidden="true">↗</span></a>
+        <div class="footer-bottom"><span>© 2026 TOUCHLINE MARKET</span><a href="sell.html">Sell your account</a><a href="reviews.html">Buyer reviews</a></div>
+    </footer>
+    <nav class="app-bottom-nav" aria-label="App navigation">
+        <a href="index.html"><span aria-hidden="true">⌂</span><small>Home</small></a>
+        <a href="market.html"><span aria-hidden="true">⌕</span><small>Market</small></a>
+        <a href="sell.html"><span aria-hidden="true">＋</span><small>Sell</small></a>
+        <a href="reviews.html"><span aria-hidden="true">★</span><small>Reviews</small></a>
+        <a href="market.html#saved"><span aria-hidden="true">♡</span><small>Saved</small></a>
+    </nav>
+</body>
+</html>

@@ -23,7 +23,7 @@ const config = window.TOUCHLINE_SUPABASE_CONFIG || {};
 const supabaseClient = config.url && config.publishableKey && window.supabase?.createClient
 	? window.supabase.createClient(config.url, config.publishableKey)
 	: null;
-let listings = supabaseClient ? [] : demoListings;
+let listings = supabaseClient ? [] : config.url ? [] : demoListings;
 
 const listingGrid = document.querySelector("#listing-grid");
 const searchInput = document.querySelector("#search-input");
@@ -49,6 +49,7 @@ let recentlyViewed = (() => {
 })();
 let activeBudget = "all";
 const ownerWhatsAppNumber = "2348119825949";
+let marketplaceSettings = { contact_target: "seller", owner_whatsapp_number: ownerWhatsAppNumber };
 let lastFocusedElement = null;
 
 function escapeHtml(value) {
@@ -60,11 +61,13 @@ function isVideoUrl(url) {
 }
 
 function createWhatsAppUrl(chosen, isShortlist = false, customMessage = "") {
-	const summary = chosen.map((listing) => `- ${listing.name} | ${listing.platform} | Squad rating ${listing.rating.toLocaleString()} | ${formatPrice(listing)}`).join("\n");
+	const summary = chosen.map((listing) => `- ${listing.name} | ${listing.platform} | Squad rating ${listing.rating ? Number(listing.rating).toLocaleString() : "not provided"} | ${formatPrice(listing)}`).join("\n");
 	const opening = isShortlist ? "Hello, I'm interested in these eFootball accounts:" : "Hello, I'm interested in this eFootball account:";
 	const message = customMessage || `${opening}\n${summary}\n\nCould you please confirm availability and share more details?`;
-	const recipients = [...new Set(chosen.map((listing) => normalizeWhatsAppNumber(listing.whatsapp_number || ownerWhatsAppNumber)))];
-	const phone = recipients.length === 1 ? recipients[0] : ownerWhatsAppNumber;
+	const recipients = [...new Set(chosen.map((listing) => normalizeWhatsAppNumber(listing.whatsapp_number || marketplaceSettings.owner_whatsapp_number || ownerWhatsAppNumber)))];
+	const phone = marketplaceSettings.contact_target === "owner"
+		? normalizeWhatsAppNumber(marketplaceSettings.owner_whatsapp_number || ownerWhatsAppNumber)
+		: recipients.length === 1 ? recipients[0] : normalizeWhatsAppNumber(marketplaceSettings.owner_whatsapp_number || ownerWhatsAppNumber);
 	return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
 }
 
@@ -107,7 +110,7 @@ function isNewToday(listing) {
 
 function getValueScore(listing) {
 	const price = Number(listing.price);
-	if (!price || (listing.currency || "NGN") !== "NGN") return null;
+	if (!price || !Number(listing.rating) || (listing.currency || "NGN") !== "NGN") return null;
 	return Number(listing.rating) / (price / 1000);
 }
 
@@ -160,6 +163,22 @@ async function loadMarketplaceStats() {
 	document.querySelector("#buyer-rating-count").textContent = Number(data.buyer_rating_count || 0) ? `Based on ${Number(data.buyer_rating_count).toLocaleString()} ratings` : "No ratings entered";
 }
 
+async function loadMarketplaceContactSettings() {
+	if (!supabaseClient) return;
+	const { data, error } = await supabaseClient.from("marketplace_settings")
+		.select("contact_target, owner_whatsapp_number")
+		.eq("id", "main")
+		.maybeSingle();
+	if (error) {
+		console.error("Could not load marketplace contact settings:", error.message);
+		return;
+	}
+	if (data) {
+		marketplaceSettings = { ...marketplaceSettings, ...data };
+		renderListings();
+	}
+}
+
 function openDeepLinkedListing() {
 	const listingId = new URLSearchParams(window.location.search).get("listing");
 	if (!listingId || !listings.some((listing) => listing.id === listingId)) return;
@@ -173,12 +192,15 @@ async function loadLiveListings() {
 		listings = [];
 		renderListings();
 		setMarketStatus(`Live listings could not be loaded: ${error.message}`, "error");
+		if (window.location.hash === "#saved") renderShortlist();
 		return;
 	}
 	listings = (data || []).map((listing) => ({ ...listing, images: listing.images || [], players: listing.players || [], includes: listing.includes || [], isDemo: false }));
 	renderListings();
 	void loadMarketplaceStats();
+	void loadMarketplaceContactSettings();
 	openDeepLinkedListing();
+	if (window.location.hash === "#saved") renderShortlist();
 	document.querySelector("#market-note").textContent = "Listings and images are provided by sellers and are not independently verified. This site does not process payments or guarantee transfers. Account transfers may be restricted by the game's terms and can carry a risk of losing access; check applicable rules and confirm details before proceeding.";
 	setMarketStatus("Listings are live and update automatically.", "success");
 }
@@ -196,7 +218,7 @@ function getFilteredListings() {
 	});
 	if (sortSelect.value === "price-low") filtered.sort((left, right) => left.price - right.price);
 	if (sortSelect.value === "price-high") filtered.sort((left, right) => right.price - left.price);
-	if (sortSelect.value === "rating") filtered.sort((left, right) => right.rating - left.rating);
+	if (sortSelect.value === "rating") filtered.sort((left, right) => Number(right.rating || 0) - Number(left.rating || 0));
 	if (sortSelect.value === "newest") filtered.sort((left, right) => new Date(right.created_at || 0) - new Date(left.created_at || 0));
 	return filtered;
 }
@@ -204,7 +226,7 @@ function getFilteredListings() {
 function renderSoldArchive(archiveListings) {
 	const row = document.querySelector("#sold-archive-row");
 	row.innerHTML = archiveListings.length
-		? archiveListings.map((listing) => `<article class="sold-archive-card">${listing.images[0] && isVideoUrl(listing.images[0]) ? `<video src="${escapeHtml(listing.images[0])}" muted playsinline preload="metadata" aria-label="Video preview"></video>` : `<img src="${escapeHtml(listing.images[0] || "")}" alt="">`}<div><span>COMPLETED</span><h3>${escapeHtml(listing.name)}</h3><p>${escapeHtml(listing.platform)} · ${Number(listing.rating).toLocaleString()} rating</p><strong>${formatPrice(listing)}</strong></div><button type="button" data-action="details" data-id="${escapeHtml(listing.id)}">Details</button></article>`).join("")
+		? archiveListings.map((listing) => `<article class="sold-archive-card">${listing.images[0] && isVideoUrl(listing.images[0]) ? `<video src="${escapeHtml(listing.images[0])}" muted playsinline preload="metadata" aria-label="Video preview"></video>` : `<img src="${escapeHtml(listing.images[0] || "")}" alt="">`}<div><span>COMPLETED</span><h3>${escapeHtml(listing.name)}</h3><p>${escapeHtml(listing.platform)} · ${listing.rating ? `${Number(listing.rating).toLocaleString()} rating` : "Rating not provided"}</p><strong>${formatPrice(listing)}</strong></div><button type="button" data-action="details" data-id="${escapeHtml(listing.id)}">Details</button></article>`).join("")
 		: `<p class="sold-archive-empty">No completed listings have been recorded yet.</p>`;
 }
 
@@ -225,7 +247,7 @@ function renderListings() {
 				<span class="listing-status status-${escapeHtml(listing.status || "active")}">${escapeHtml(statusLabel(listing.status || "active"))}</span>
 				${isNewToday(listing) ? `<span class="new-today-badge">New today</span>` : ""}
 				<button class="favorite-button" type="button" data-action="toggle" data-id="${listing.id}" aria-label="${shortlist.has(listing.id) ? "Remove" : "Add"} ${escapeHtml(listing.name)} ${shortlist.has(listing.id) ? "from" : "to"} shortlist" aria-pressed="${shortlist.has(listing.id)}">${shortlist.has(listing.id) ? "♥" : "♡"}</button>
-				<span class="card-rating"><span>★</span>${listing.rating.toLocaleString()} squad rating</span>
+				<span class="card-rating">${listing.rating ? `<span>★</span>${Number(listing.rating).toLocaleString()} squad rating` : "Squad rating not provided"}</span>
 				<span class="card-views">👁️ ${formatViewCount(listing.view_count)}</span>
 			</div>
 			<div class="card-body">
@@ -274,6 +296,7 @@ function closeDialog() {
 	document.body.style.overflow = "";
 	dialogContent.innerHTML = "";
 	dialog.classList.remove("image-preview-dialog");
+	if (window.location.hash === "#saved") window.history.replaceState({}, "", `${window.location.pathname}${window.location.search}`);
 	if (lastFocusedElement && typeof lastFocusedElement.focus === "function") lastFocusedElement.focus();
 }
 
@@ -291,15 +314,6 @@ function renderMediaPreview(listing, imageIndex = 0) {
 	dialog.dataset.previewIndex = String(index);
 }
 
-function renderBuyerReviews(listing) {
-	const reviews = Array.isArray(listing.reviews) && listing.reviews.length ? listing.reviews : [
-		{ name: "Example buyer 1", rating: 5, text: "Sample only. Replace with a verified buyer review." },
-		{ name: "Example buyer 2", rating: 4, text: "Sample only. Replace with a verified buyer review." }
-	];
-	const samples = !Array.isArray(listing.reviews) || listing.reviews.length === 0;
-	return `<section class="buyer-reviews"><div class="buyer-reviews-heading"><p class="eyebrow eyebrow-dark">BUYER REVIEWS</p>${samples ? `<span class="review-sample-badge">EXAMPLES</span>` : ""}</div><div class="buyer-review-list">${reviews.slice(0, 2).map((review) => `<article class="buyer-review"><div><strong>${escapeHtml(review.name || "Buyer")}</strong><span>${Number(review.rating || 0).toFixed(1)} / 5</span></div><p>${escapeHtml(review.text || "")}</p>${samples ? `<small>Sample placeholder, not a verified buyer review</small>` : ""}</article>`).join("")}</div></section>`;
-}
-
 function renderDetails(id) {
 	const listing = listings.find((item) => item.id === id);
 	if (!listing) return;
@@ -313,7 +327,7 @@ function renderDetails(id) {
 	showDialog(`
 		<p class="eyebrow eyebrow-dark">LISTING DETAILS <span class="heading-line"></span></p>
 		<h2 id="dialog-title">${escapeHtml(listing.name)}<em>.</em></h2>
-		<div class="detail-hero"><div class="detail-image-track" aria-label="${listing.isDemo ? "Sample " : "Seller-provided "}account photos and videos for ${escapeHtml(listing.name)}">${images.map((media, index) => isVideoUrl(media) ? `<video class="detail-video" src="${escapeHtml(media)}" controls playsinline preload="metadata" aria-label="Account video ${index + 1} for ${escapeHtml(listing.name)}"></video>` : `<button class="image-preview-trigger" type="button" data-action="preview" data-id="${escapeHtml(listing.id)}" data-image-index="${index}" aria-label="View image ${index + 1} for ${escapeHtml(listing.name)}"><img src="${escapeHtml(media)}" alt="${listing.isDemo ? "Sample " : "Seller-provided "}eFootball account squad lineup" loading="lazy"></button>`).join("") || `<p class="detail-no-image">No account media provided.</p>`}</div><span class="detail-score">★ ${listing.rating.toLocaleString()} SQUAD RATING</span></div>
+		<div class="detail-hero"><div class="detail-image-track" aria-label="${listing.isDemo ? "Sample " : "Seller-provided "}account photos and videos for ${escapeHtml(listing.name)}">${images.map((media, index) => isVideoUrl(media) ? `<video class="detail-video" src="${escapeHtml(media)}" controls playsinline preload="metadata" aria-label="Account video ${index + 1} for ${escapeHtml(listing.name)}"></video>` : `<button class="image-preview-trigger" type="button" data-action="preview" data-id="${escapeHtml(listing.id)}" data-image-index="${index}" aria-label="View image ${index + 1} for ${escapeHtml(listing.name)}"><img src="${escapeHtml(media)}" alt="${listing.isDemo ? "Sample " : "Seller-provided "}eFootball account squad lineup" loading="lazy"></button>`).join("") || `<p class="detail-no-image">No account media provided.</p>`}</div><span class="detail-score">${listing.rating ? `★ ${Number(listing.rating).toLocaleString()} SQUAD RATING` : "SQUAD RATING NOT PROVIDED"}</span></div>
 		<p class="dialog-lede">${escapeHtml(listing.description)}</p>
 		<div class="detail-metrics"><div><span>Platform</span><strong>${escapeHtml(listing.platform)}</strong></div><div><span>Squad type</span><strong>${escapeHtml(listing.condition)}</strong></div><div><span>Profile</span><strong>${escapeHtml(listing.record)}</strong></div></div>
 		<p class="eyebrow eyebrow-dark">STANDOUT PLAYERS</p>
@@ -321,7 +335,6 @@ function renderDetails(id) {
 		<p class="eyebrow eyebrow-dark">WHAT'S INCLUDED</p>
 		<ul class="included-list">${includedItems.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
 		<div class="seller-detail"><strong>${escapeHtml(listing.seller_name || "Independent seller")}</strong><span>Replies ${escapeHtml(listing.seller_reply_time || "time varies")}</span><span>👁️ ${formatViewCount(listing.view_count)}</span></div>
-		${renderBuyerReviews(listing)}
 		<div class="question-chips"><span>Quick question</span>${questions.map((question) => `<button type="button" data-action="ask" data-question="${escapeHtml(question)}">${escapeHtml(question)}</button>`).join("")}</div>
 		<div class="detail-actions"><div><span class="price-label">ASKING PRICE</span><strong>${formatPrice(listing)}</strong></div>${listing.status === "sold" ? `<span class="sold-notice">Sold</span>` : `<a class="button button-lime" href="${createWhatsAppUrl([listing])}" target="_blank" rel="noopener noreferrer">Message owner on WhatsApp <span aria-hidden="true">↗</span></a>`}</div>
 		<div class="detail-utilities"><button type="button" data-action="share" data-id="${escapeHtml(listing.id)}">🔗 Share listing</button><button type="button" data-action="report" data-id="${escapeHtml(listing.id)}">Report listing</button></div>
@@ -357,18 +370,20 @@ function renderShortlist() {
 	const currencies = new Set(chosen.map((listing) => listing.currency || "USD"));
 	const sellerGroups = [...chosen.reduce((groups, listing) => {
 		if (listing.status === "sold") return groups;
-		const phone = listing.whatsapp_number || ownerWhatsAppNumber;
+		const phone = marketplaceSettings.contact_target === "owner"
+			? marketplaceSettings.owner_whatsapp_number || ownerWhatsAppNumber
+			: listing.whatsapp_number || ownerWhatsAppNumber;
 		if (!groups.has(phone)) groups.set(phone, []);
 		groups.get(phone).push(listing);
 		return groups;
 	}, new Map()).values()];
 	const items = chosen.map((listing) => `
-		<tr><th scope="row">${escapeHtml(listing.name)}<button class="remove-item" type="button" data-action="remove" data-id="${escapeHtml(listing.id)}" aria-label="Remove ${escapeHtml(listing.name)} from shortlist">×</button></th><td>${escapeHtml(listing.platform)}</td><td>${listing.rating.toLocaleString()}</td><td>${formatPrice(listing)}</td><td>${getValueScore(listing) === null ? "—" : `${getValueScore(listing).toFixed(1)} / ₦1k`}</td><td>${escapeHtml(statusLabel(listing.status))}</td></tr>`).join("");
+		<tr><th scope="row">${escapeHtml(listing.name)}<button class="remove-item" type="button" data-action="remove" data-id="${escapeHtml(listing.id)}" aria-label="Remove ${escapeHtml(listing.name)} from shortlist">×</button></th><td>${escapeHtml(listing.platform)}</td><td>${listing.rating ? Number(listing.rating).toLocaleString() : "—"}</td><td>${formatPrice(listing)}</td><td>${getValueScore(listing) === null ? "—" : `${getValueScore(listing).toFixed(1)} / ₦1k`}</td><td>${escapeHtml(statusLabel(listing.status))}</td></tr>`).join("");
 	const sellerLinks = sellerGroups.map((group) => `<a class="button button-lime" href="${createWhatsAppUrl(group, true)}" target="_blank" rel="noopener noreferrer">Message seller about ${group.length} ${group.length === 1 ? "account" : "accounts"} <span aria-hidden="true">↗</span></a>`).join("");
 	showDialog(`
 		<p class="eyebrow eyebrow-dark">YOUR SAVED SQUADS <span class="heading-line"></span></p>
 		<h2 id="dialog-title">The shortlist<em>.</em></h2>
-		${chosen.length ? `<div class="compare-table-wrap"><table class="compare-table"><thead><tr><th>Listing</th><th>Platform</th><th>Rating</th><th>Price</th><th>Value</th><th>Status</th></tr></thead><tbody>${items}</tbody></table></div>${currencies.size === 1 ? `<div class="shortlist-total"><span>Combined asking prices</span><strong>${formatPrice({ price: total, currency: chosen[0].currency || "NGN" })}</strong></div>` : `<p class="shortlist-currency-note">Your shortlist includes multiple currencies; compare each asking price separately.</p>`}<div class="shortlist-contact-links">${sellerLinks}</div><p class="small-print">Each message opens a WhatsApp conversation with that listing's seller. No payment is processed on this site.</p>` : `<p class="shortlist-empty">Nothing saved just yet. Browse the market and tap the heart on any squad to keep it here.</p><a class="button button-dark" href="#market" data-action="close-and-browse">Browse accounts <span aria-hidden="true">↘</span></a>`}`);
+		${chosen.length ? `<div class="compare-table-wrap"><table class="compare-table"><thead><tr><th>Listing</th><th>Platform</th><th>Rating</th><th>Price</th><th>Value</th><th>Status</th></tr></thead><tbody>${items}</tbody></table></div>${currencies.size === 1 ? `<div class="shortlist-total"><span>Combined asking prices</span><strong>${formatPrice({ price: total, currency: chosen[0].currency || "NGN" })}</strong></div>` : `<p class="shortlist-currency-note">Your shortlist includes multiple currencies; compare each asking price separately.</p>`}		<div class="shortlist-contact-links">${sellerLinks}</div><p class="small-print">Each message opens a WhatsApp conversation with the configured contact. No payment is processed on this site.</p>` : `<p class="shortlist-empty">Nothing saved just yet. Browse the market and tap the heart on any squad to keep it here.</p><a class="button button-dark" href="#market" data-action="close-and-browse">Browse accounts <span aria-hidden="true">↘</span></a>`}`);
 }
 
 function toggleShortlist(id) {
@@ -380,6 +395,9 @@ function toggleShortlist(id) {
 }
 
 if (listingGrid) {
+window.addEventListener("hashchange", () => {
+	if (window.location.hash === "#saved") renderShortlist();
+});
 listingGrid.addEventListener("click", (event) => {
 	const button = event.target.closest("[data-action]");
 	if (!button) return;
@@ -489,59 +507,11 @@ if (supabaseClient) {
 	loadLiveListings();
 	supabaseClient.channel("live-listings").on("postgres_changes", { event: "*", schema: "public", table: "listings" }, loadLiveListings).subscribe();
 } else {
-	setMarketStatus("Demo listings are shown. Configure Supabase to publish live listings.", "demo");
+	if (config.url) {
+		setMarketStatus("Listings could not be loaded. Check your connection and try again.", "error");
+	} else {
+		setMarketStatus("Demo listings are shown. Configure Supabase to publish live listings.", "demo");
+		if (window.location.hash === "#saved") renderShortlist();
+	}
 }
 }
-
-const menuToggle = document.querySelector("#menu-toggle");
-const mainNav = document.querySelector("#main-nav");
-const installAppButton = document.querySelector("#install-app-button");
-const installGuidance = document.querySelector("#install-guidance");
-let pendingInstallPrompt = null;
-
-window.addEventListener("beforeinstallprompt", (event) => {
-	event.preventDefault();
-	pendingInstallPrompt = event;
-	if (installAppButton) installAppButton.textContent = "Install app";
-});
-
-installAppButton?.addEventListener("click", async () => {
-	if (pendingInstallPrompt) {
-		pendingInstallPrompt.prompt();
-		const choice = await pendingInstallPrompt.userChoice;
-		if (installGuidance) installGuidance.textContent = choice.outcome === "accepted" ? "Touchline Market added to your home screen." : "Install cancelled.";
-		pendingInstallPrompt = null;
-	} else if (installGuidance) {
-		installGuidance.textContent = "Open your browser menu and choose Add to Home screen or Install app.";
-	}
-	if (installGuidance) installGuidance.hidden = false;
-});
-
-window.addEventListener("appinstalled", () => {
-	if (installAppButton) {
-		installAppButton.textContent = "Installed";
-		installAppButton.disabled = true;
-	}
-	if (installGuidance) {
-		installGuidance.textContent = "Touchline Market is on your home screen.";
-		installGuidance.hidden = false;
-	}
-});
-
-if ("serviceWorker" in navigator && window.isSecureContext) {
-	navigator.serviceWorker.register("./service-worker.js").catch(() => {});
-}
-
-menuToggle.addEventListener("click", () => {
-	const isOpen = menuToggle.getAttribute("aria-expanded") === "true";
-	menuToggle.setAttribute("aria-expanded", String(!isOpen));
-	menuToggle.setAttribute("aria-label", isOpen ? "Open navigation" : "Close navigation");
-	mainNav.classList.toggle("is-open", !isOpen);
-});
-mainNav.addEventListener("click", (event) => {
-	if (event.target.closest("a")) {
-		mainNav.classList.remove("is-open");
-		menuToggle.setAttribute("aria-expanded", "false");
-		menuToggle.setAttribute("aria-label", "Open navigation");
-	}
-});

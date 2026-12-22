@@ -4,7 +4,14 @@ const loginPanel = document.querySelector("#login-panel");
 const workspace = document.querySelector("#admin-workspace");
 const inboxes = document.querySelector("#admin-inboxes");
 const statsPanel = document.querySelector("#marketplace-stats-panel");
+const moderationPanel = document.querySelector("#admin-moderation");
 const statsForm = document.querySelector("#marketplace-settings-form");
+const submissionsList = document.querySelector("#submission-list");
+const submissionFilter = document.querySelector("#submission-status-filter");
+const reviewForm = document.querySelector("#review-form");
+const reviewRows = document.querySelector("#admin-review-rows");
+const reviewPreview = document.querySelector("#review-screenshot-preview");
+const contactSettingsForm = document.querySelector("#contact-settings-form");
 const loginForm = document.querySelector("#login-form");
 const listingForm = document.querySelector("#listing-form");
 const rowsContainer = document.querySelector("#admin-listing-rows");
@@ -17,9 +24,13 @@ const inventoryStatus = document.querySelector("#admin-status-filter");
 const newListingButton = document.querySelector("#new-listing-button");
 let client = null;
 let currentListings = [];
+let currentSubmissions = [];
+let currentReviews = [];
 let currentImages = [];
 let originalImages = [];
 let isSaving = false;
+let isReviewSaving = false;
+let reviewPreviewObjectUrl = null;
 
 function setEditorBusy(busy) {
 	listingForm.querySelectorAll("input, select, textarea, button").forEach((control) => {
@@ -51,10 +62,15 @@ function setStatus(message, kind = "") {
 	statusMessage.dataset.kind = kind;
 }
 
+function formatAdminPrice(value) {
+	return `₦${Number(value).toLocaleString("en-NG")}`;
+}
+
 function showLogin(message = "") {
 	workspace.hidden = true;
 	inboxes.hidden = true;
 	statsPanel.hidden = true;
+	moderationPanel.hidden = true;
 	loginPanel.hidden = false;
 	signoutButton.hidden = true;
 	if (message) setStatus(message);
@@ -65,6 +81,7 @@ function showWorkspace() {
 	workspace.hidden = false;
 	inboxes.hidden = false;
 	statsPanel.hidden = false;
+	moderationPanel.hidden = false;
 	signoutButton.hidden = false;
 }
 
@@ -112,30 +129,249 @@ async function loadListings() {
 	}
 	currentListings = data || [];
 	renderRows();
-	const inboxLoaded = await loadInbox();
-	if (!inboxLoaded) return;
-	await loadMarketplaceStats();
-	setStatus(`${currentListings.length} listing${currentListings.length === 1 ? "" : "s"} loaded.`, "success");
+	const auxiliaryLoads = await Promise.all([
+		loadInbox(),
+		loadMarketplaceStats(),
+		loadContactSettings(),
+		loadSubmissions(),
+		loadAdminReviews()
+	]);
+	if (auxiliaryLoads.every(Boolean)) setStatus(`${currentListings.length} listing${currentListings.length === 1 ? "" : "s"} loaded.`, "success");
 }
 
 async function loadMarketplaceStats() {
 	const { data, error } = await client.from("marketplace_stats").select("completed_deals, buyer_rating, buyer_rating_count").eq("id", "main").maybeSingle();
 	if (error) {
 		setStatus(`Could not load marketplace figures: ${error.message}`, "error");
-		return;
+		return false;
 	}
 	statsForm.elements.completed_deals.value = data?.completed_deals ?? "";
 	statsForm.elements.buyer_rating.value = data?.buyer_rating ?? "";
 	statsForm.elements.buyer_rating_count.value = data?.buyer_rating_count ?? 0;
+	return true;
 }
 
-function readReview(values, index) {
-	const name = String(values.get(`review${index}_name`)).trim();
-	const text = String(values.get(`review${index}_text`)).trim();
-	const ratingText = String(values.get(`review${index}_rating`)).trim();
-	if (!name && !text && !ratingText) return null;
-	if (!name || !text || !ratingText) throw new Error(`Complete all fields for buyer review ${index}, or leave them all blank.`);
-	return { name, rating: Number(ratingText), text };
+async function loadContactSettings() {
+	const { data, error } = await client.from("marketplace_settings")
+		.select("contact_target, owner_whatsapp_number")
+		.eq("id", "main")
+		.maybeSingle();
+	if (error) {
+		setStatus(`Could not load WhatsApp settings: ${error.message}`, "error");
+		return false;
+	}
+	contactSettingsForm.elements.contact_target.value = data?.contact_target || "seller";
+	contactSettingsForm.elements.owner_whatsapp_number.value = data?.owner_whatsapp_number || "2348119825949";
+	return true;
+}
+
+function renderSubmissions() {
+	const counts = {
+		pending: currentSubmissions.filter((submission) => submission.status === "pending").length,
+		approved: currentSubmissions.filter((submission) => submission.status === "approved").length,
+		rejected: currentSubmissions.filter((submission) => submission.status === "rejected").length
+	};
+	document.querySelector("#submission-pending-count").textContent = counts.pending;
+	document.querySelector("#submission-approved-count").textContent = counts.approved;
+	document.querySelector("#submission-rejected-count").textContent = counts.rejected;
+	const selectedStatus = submissionFilter.value;
+	const submissions = currentSubmissions.filter((submission) => selectedStatus === "all" || submission.status === selectedStatus);
+	submissionsList.innerHTML = submissions.length ? submissions.map((submission) => {
+		const images = (submission.signedImages || []).map((url, index) => `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(url)}" alt="Submission image ${index + 1} for ${escapeHtml(submission.name)}" loading="lazy"></a>`).join("");
+		const video = submission.signedVideo ? `<video controls playsinline preload="metadata" aria-label="Submitted account video for ${escapeHtml(submission.name)}" src="${escapeHtml(submission.signedVideo)}"></video>` : "";
+		const editForm = submission.status === "pending" ? `<form class="submission-edit-form" data-submission-edit="${escapeHtml(submission.id)}" hidden>
+			<label>Account name<input name="name" maxlength="90" value="${escapeHtml(submission.name)}" required></label>
+			<label>Platform<select name="platform" required>${["Mobile", "PlayStation", "Xbox", "PC"].map((platform) => `<option ${submission.platform === platform ? "selected" : ""}>${platform}</option>`).join("")}</select></label>
+			<label>Squad rating (optional)<input name="rating" type="number" min="1" max="9999" step="1" value="${submission.rating ?? ""}"></label>
+			<label>Asking price (NGN)<input name="price" type="number" min="0" step="0.01" value="${escapeHtml(submission.price)}" required></label>
+			<label class="admin-field-wide">Description<textarea name="description" rows="3" maxlength="500">${escapeHtml(submission.description || "")}</textarea></label>
+			<div class="admin-form-actions admin-field-wide"><button class="button button-lime" type="submit">Approve with edits</button><button class="button button-dark" type="button" data-cancel-submission-edit="${escapeHtml(submission.id)}">Cancel</button></div>
+		</form>` : "";
+		const actions = submission.status === "pending"
+			? `<button type="button" data-submission-action="approve" data-submission-id="${escapeHtml(submission.id)}">Approve</button><button type="button" data-submission-action="edit" data-submission-id="${escapeHtml(submission.id)}">Edit then approve</button><button type="button" data-submission-action="reject" data-submission-id="${escapeHtml(submission.id)}">Reject</button>`
+			: "";
+		const rejection = submission.rejection_reason ? `<p class="submission-rejection"><strong>Rejection reason:</strong> ${escapeHtml(submission.rejection_reason)}</p>` : "";
+		return `<article class="submission-card" data-submission-id="${escapeHtml(submission.id)}">
+			<div class="submission-card-heading"><div><p class="eyebrow eyebrow-dark">${escapeHtml(submission.status)}</p><h3>${escapeHtml(submission.name)}</h3><span>${escapeHtml(submission.platform)} · ${formatAdminPrice(submission.price)} · ${submission.rating ? `${Number(submission.rating).toLocaleString()} squad rating` : "Rating not provided"}</span></div><time datetime="${escapeHtml(submission.created_at)}">${escapeHtml(new Date(submission.created_at).toLocaleString())}</time></div>
+			<p>${escapeHtml(submission.description || "No description provided.")}</p>
+			<div class="submission-private-contact"><strong>${escapeHtml(submission.seller_name)}</strong><a href="mailto:${escapeHtml(submission.seller_email)}">${escapeHtml(submission.seller_email)}</a><a href="https://wa.me/${escapeHtml(normalizeWhatsAppNumber(submission.seller_whatsapp))}" target="_blank" rel="noopener noreferrer">${escapeHtml(submission.seller_whatsapp)}</a></div>
+			<div class="submission-media-gallery">${images}${video}</div>${rejection}
+			<div class="submission-actions">${actions}<button type="button" class="danger-action" data-submission-action="delete" data-submission-id="${escapeHtml(submission.id)}">Delete</button></div>
+			${editForm}
+		</article>`;
+	}).join("") : `<p class="admin-empty">No ${selectedStatus === "all" ? "" : `${escapeHtml(selectedStatus)} `}submissions found.</p>`;
+}
+
+async function loadSubmissions() {
+	const { data, error } = await client.from("account_submissions")
+		.select("id, name, platform, rating, description, price, seller_name, seller_email, seller_whatsapp, images, video_path, status, rejection_reason, created_at, listing_id")
+		.in("status", ["pending", "approved", "rejected"])
+		.order("created_at", { ascending: false })
+		.limit(200);
+	if (error) {
+		setStatus(`Could not load account submissions: ${error.message}`, "error");
+		return false;
+	}
+	currentSubmissions = data || [];
+	const paths = [...new Set(currentSubmissions.flatMap((submission) => [...(submission.images || []), ...(submission.video_path ? [submission.video_path] : [])]))];
+	const mediaUrls = new Map();
+	if (paths.length) {
+		const { data: signed, error: signedError } = await client.storage.from("submission-media").createSignedUrls(paths, 3600);
+		if (signedError) {
+			setStatus(`Could not load private submission media: ${signedError.message}`, "error");
+			return false;
+		}
+		(signed || []).forEach((item) => {
+			if (item.signedUrl) mediaUrls.set(item.path, item.signedUrl);
+		});
+		const failedMedia = (signed || []).find((item) => item.error);
+		if (failedMedia) {
+			setStatus(`Could not open private submission media: ${failedMedia.error.message}`, "error");
+			return false;
+		}
+	}
+	currentSubmissions = currentSubmissions.map((submission) => ({
+		...submission,
+		signedImages: (submission.images || []).map((path) => mediaUrls.get(path)).filter(Boolean),
+		signedVideo: submission.video_path ? mediaUrls.get(submission.video_path) || "" : ""
+	}));
+	renderSubmissions();
+	return true;
+}
+
+function resetReviewEditor() {
+	reviewForm.reset();
+	reviewForm.elements.id.value = "";
+	reviewForm.elements.is_visible.checked = true;
+	reviewForm.elements.review_date.value = new Date().toISOString().slice(0, 10);
+	if (reviewPreviewObjectUrl) URL.revokeObjectURL(reviewPreviewObjectUrl);
+	reviewPreviewObjectUrl = null;
+	reviewPreview.replaceChildren();
+}
+
+function renderAdminReviews() {
+	document.querySelector("#admin-review-count").textContent = currentReviews.length;
+	reviewRows.innerHTML = currentReviews.length ? currentReviews.map((review) => `<article class="admin-review-row">
+		<div>${review.screenshot_url ? `<img src="${escapeHtml(review.screenshot_url)}" alt="Screenshot for review by ${escapeHtml(review.name)}">` : `<span class="admin-thumb-placeholder" aria-hidden="true">No image</span>`}</div>
+		<div class="admin-review-row-content"><strong>${escapeHtml(review.name)}${review.rating ? ` · ${"★".repeat(Number(review.rating))}` : ""}</strong><p>${escapeHtml(review.review_text)}</p><span>${escapeHtml(review.review_date)} · ${review.is_visible ? "Visible" : "Hidden"}</span></div>
+		<div class="admin-review-row-actions"><button type="button" data-review-action="edit" data-review-id="${escapeHtml(review.id)}">Edit</button><button type="button" data-review-action="toggle" data-review-id="${escapeHtml(review.id)}">${review.is_visible ? "Hide" : "Publish"}</button><button type="button" class="danger-action" data-review-action="delete" data-review-id="${escapeHtml(review.id)}">Delete</button></div>
+	</article>`).join("") : `<p class="admin-empty">No buyer reviews yet.</p>`;
+}
+
+async function loadAdminReviews() {
+	const { data, error } = await client.from("buyer_reviews").select("*").order("review_date", { ascending: false }).order("created_at", { ascending: false });
+	if (error) {
+		setStatus(`Could not load buyer reviews: ${error.message}`, "error");
+		return false;
+	}
+	currentReviews = data || [];
+	renderAdminReviews();
+	resetReviewEditor();
+	return true;
+}
+
+function editReview(id) {
+	const review = currentReviews.find((item) => item.id === id);
+	if (!review) return;
+	reviewForm.elements.id.value = review.id;
+	reviewForm.elements.name.value = review.name;
+	reviewForm.elements.rating.value = review.rating ?? "";
+	reviewForm.elements.review_text.value = review.review_text;
+	reviewForm.elements.review_date.value = review.review_date;
+	reviewForm.elements.is_visible.checked = Boolean(review.is_visible);
+	reviewForm.elements.screenshot.value = "";
+	if (reviewPreviewObjectUrl) URL.revokeObjectURL(reviewPreviewObjectUrl);
+	reviewPreviewObjectUrl = null;
+	reviewPreview.innerHTML = review.screenshot_url ? `<img class="admin-review-screenshot-preview" src="${escapeHtml(review.screenshot_url)}" alt="Current review screenshot">` : "";
+	window.scrollTo({ top: reviewForm.getBoundingClientRect().top + window.scrollY, behavior: "smooth" });
+}
+
+async function uploadReviewScreenshot(file, id) {
+	if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024) {
+		throw new Error("Choose a JPG, PNG, or WebP screenshot up to 5 MB.");
+	}
+	const extension = file.type.split("/")[1].replace("jpeg", "jpg");
+	const path = `reviews/${id}/${crypto.randomUUID()}.${extension}`;
+	const { error } = await client.storage.from("listing-images").upload(path, file, { contentType: file.type, upsert: false });
+	if (error) throw error;
+	return client.storage.from("listing-images").getPublicUrl(path).data.publicUrl;
+}
+
+async function approveSubmission(submission, values = null) {
+	const listingId = crypto.randomUUID();
+	const publicPaths = [];
+	const privatePaths = [...(submission.images || []), ...(submission.video_path ? [submission.video_path] : [])];
+	setStatus("Copying private media and approving submission...");
+	try {
+		const imageUrls = [];
+		for (const [index, sourcePath] of privatePaths.entries()) {
+			const extension = sourcePath.split(".").pop().replace(/[^a-z0-9]/gi, "") || "bin";
+			const destinationPath = `${listingId}/${index + 1}-${crypto.randomUUID()}.${extension}`;
+			const { error } = await client.storage.from("submission-media").copy(sourcePath, destinationPath, { destinationBucket: "listing-images" });
+			if (error) throw error;
+			publicPaths.push(destinationPath);
+			imageUrls.push(client.storage.from("listing-images").getPublicUrl(destinationPath).data.publicUrl);
+		}
+		const name = values ? String(values.get("name")).trim() : submission.name;
+		const platform = values ? String(values.get("platform")) : submission.platform;
+		const ratingText = values ? String(values.get("rating") || "").trim() : String(submission.rating ?? "");
+		const description = values ? String(values.get("description") || "").trim() : submission.description || "";
+		const priceText = values ? String(values.get("price") || "").trim() : String(submission.price);
+		if (!name || !["Mobile", "PlayStation", "Xbox", "PC"].includes(platform) || !/^\d+(?:\.\d{1,2})?$/.test(priceText)) {
+			throw new Error("Enter a valid listing name, platform, and NGN price before approving.");
+		}
+		const rating = ratingText ? Number(ratingText) : null;
+		if (rating !== null && (!Number.isInteger(rating) || rating < 1 || rating > 9999)) throw new Error("Enter a valid squad rating or leave it blank.");
+		const { error } = await client.rpc("approve_account_submission", {
+			p_submission_id: submission.id,
+			p_listing: {
+				id: listingId,
+				name,
+				platform,
+				rating,
+				price: Number(priceText),
+				description,
+				images: imageUrls,
+				players: [],
+				includes: [],
+				questions: ["Is it still available?", "Can you share current screenshots?"],
+				whatsapp_number: submission.seller_whatsapp,
+				seller_name: submission.seller_name
+			}
+		});
+		if (error) throw error;
+	} catch (error) {
+		if (publicPaths.length) {
+			const { error: cleanupError } = await client.storage.from("listing-images").remove(publicPaths);
+			if (cleanupError) setStatus(`Approval failed and copied media could not be cleaned up: ${cleanupError.message}`, "error");
+		}
+		throw error;
+	}
+	await loadListings();
+	setStatus("Submission approved and added to the market.", "success");
+}
+
+async function rejectSubmission(submission) {
+	const reason = window.prompt("Optional rejection reason:", submission.rejection_reason || "");
+	if (reason === null) return;
+	const { error } = await client.from("account_submissions").update({
+		status: "rejected",
+		rejection_reason: reason.trim().slice(0, 500) || null,
+		reviewed_at: new Date().toISOString()
+	}).eq("id", submission.id).eq("status", "pending");
+	if (error) throw error;
+	await loadSubmissions();
+	setStatus("Submission rejected.", "success");
+}
+
+async function deleteSubmission(submission) {
+	if (!window.confirm(`Delete the submission for "${submission.name}"? This cannot be undone.`)) return;
+	const { error } = await client.from("account_submissions").delete().eq("id", submission.id);
+	if (error) throw error;
+	const paths = [...(submission.images || []), ...(submission.video_path ? [submission.video_path] : [])];
+	const cleanup = paths.length ? await client.storage.from("submission-media").remove(paths) : { error: null };
+	await loadSubmissions();
+	setStatus(cleanup.error ? `Submission deleted, but private media cleanup failed: ${cleanup.error.message}` : "Submission deleted.", cleanup.error ? "error" : "success");
 }
 
 function renderInboxRows(container, messages, kind) {
@@ -187,13 +423,6 @@ function editListing(id) {
 	listingForm.elements.description.value = listing.description || "";
 	listingForm.elements.includes.value = (listing.includes || []).join("\n");
 	listingForm.elements.questions.value = (listing.questions || ["Is it still available?", "Can you share current screenshots?"]).join("\n");
-	const reviews = listing.reviews || [];
-	[1, 2].forEach((index) => {
-		const review = reviews[index - 1] || {};
-		listingForm.elements[`review${index}_name`].value = review.name || "";
-		listingForm.elements[`review${index}_rating`].value = review.rating ?? "";
-		listingForm.elements[`review${index}_text`].value = review.text || "";
-	});
 	listingForm.elements.status.value = listing.status;
 	listingForm.elements.is_new_today.checked = Boolean(listing.is_new_today);
 	listingForm.elements.sort_order.value = listing.sort_order || 0;
@@ -287,6 +516,181 @@ rowsContainer.addEventListener("click", (event) => {
 
 inventorySearch.addEventListener("input", renderRows);
 inventoryStatus.addEventListener("change", renderRows);
+submissionFilter.addEventListener("change", renderSubmissions);
+submissionsList.addEventListener("click", async (event) => {
+	const button = event.target.closest("[data-submission-action], [data-cancel-submission-edit]");
+	if (!button || isSaving) return;
+	const cancelId = button.dataset.cancelSubmissionEdit;
+	if (cancelId) {
+		const form = submissionsList.querySelector(`[data-submission-edit="${cancelId}"]`);
+		if (form) form.hidden = true;
+		return;
+	}
+	const submission = currentSubmissions.find((item) => item.id === button.dataset.submissionId);
+	if (!submission) return;
+	const action = button.dataset.submissionAction;
+	if (action === "edit") {
+		const form = submissionsList.querySelector(`[data-submission-edit="${submission.id}"]`);
+		if (form) form.hidden = !form.hidden;
+		return;
+	}
+	if (action === "reject" && !window.confirm(`Reject "${submission.name}"?`)) return;
+	isSaving = true;
+	button.disabled = true;
+	try {
+		if (action === "approve") await approveSubmission(submission);
+		if (action === "reject") await rejectSubmission(submission);
+		if (action === "delete") await deleteSubmission(submission);
+	} catch (error) {
+		setStatus(`Could not ${action} submission: ${error.message}`, "error");
+	} finally {
+		isSaving = false;
+		button.disabled = false;
+	}
+});
+submissionsList.addEventListener("submit", async (event) => {
+	const form = event.target.closest("[data-submission-edit]");
+	if (!form) return;
+	event.preventDefault();
+	if (!form.reportValidity() || isSaving) return;
+	const submission = currentSubmissions.find((item) => item.id === form.dataset.submissionEdit);
+	if (!submission) return;
+	isSaving = true;
+	const button = form.querySelector('button[type="submit"]');
+	button.disabled = true;
+	button.textContent = "Approving...";
+	try {
+		await approveSubmission(submission, new FormData(form));
+	} catch (error) {
+		setStatus(`Could not approve submission: ${error.message}`, "error");
+	} finally {
+		isSaving = false;
+		button.disabled = false;
+		button.textContent = "Approve with edits";
+	}
+});
+contactSettingsForm.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	const values = new FormData(contactSettingsForm);
+	const ownerNumber = normalizeWhatsAppNumber(values.get("owner_whatsapp_number"));
+	const status = document.querySelector("#contact-settings-status");
+	if (!/^[0-9]{8,15}$/.test(ownerNumber)) {
+		status.textContent = "Enter a valid owner WhatsApp number.";
+		return;
+	}
+	status.textContent = "Saving...";
+	const { error } = await client.from("marketplace_settings").upsert({
+		id: "main",
+		contact_target: values.get("contact_target"),
+		owner_whatsapp_number: ownerNumber,
+		updated_at: new Date().toISOString()
+	}, { onConflict: "id" });
+	status.textContent = error ? `Could not save setting: ${error.message}` : "WhatsApp contact setting saved.";
+	if (error) status.dataset.kind = "error";
+	else {
+		status.dataset.kind = "success";
+		await loadContactSettings();
+	}
+});
+document.querySelector("#review-reset-button").addEventListener("click", resetReviewEditor);
+reviewForm.elements.screenshot.addEventListener("change", () => {
+	const file = reviewForm.elements.screenshot.files[0];
+	if (!file) return;
+	if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024) {
+		setStatus("Choose a JPG, PNG, or WebP screenshot up to 5 MB.", "error");
+		reviewForm.elements.screenshot.value = "";
+		return;
+	}
+	const previewUrl = URL.createObjectURL(file);
+	if (reviewPreviewObjectUrl) URL.revokeObjectURL(reviewPreviewObjectUrl);
+	reviewPreviewObjectUrl = previewUrl;
+	reviewPreview.innerHTML = `<img class="admin-review-screenshot-preview" src="${previewUrl}" alt="Selected review screenshot">`;
+});
+reviewForm.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	if (!client || isReviewSaving || !reviewForm.reportValidity()) return;
+	isReviewSaving = true;
+	const values = new FormData(reviewForm);
+	const id = String(values.get("id") || crypto.randomUUID());
+	const existing = currentReviews.find((review) => review.id === id);
+	const file = reviewForm.elements.screenshot.files[0];
+	let screenshotUrl = existing?.screenshot_url || null;
+	let uploadedUrl = null;
+	setStatus("Saving buyer review...");
+	reviewForm.querySelectorAll("input, select, textarea, button").forEach((control) => { control.disabled = true; });
+	try {
+		if (file) {
+			uploadedUrl = await uploadReviewScreenshot(file, id);
+			screenshotUrl = uploadedUrl;
+		}
+		const review = {
+			name: String(values.get("name")).trim(),
+			review_text: String(values.get("review_text")).trim(),
+			rating: String(values.get("rating") || "").trim() ? Number(values.get("rating")) : null,
+			screenshot_url: screenshotUrl,
+			review_date: values.get("review_date"),
+			is_visible: values.get("is_visible") === "on",
+			updated_at: new Date().toISOString()
+		};
+		const result = existing
+			? await client.from("buyer_reviews").update(review).eq("id", id)
+			: await client.from("buyer_reviews").insert({ id, ...review });
+		if (result.error) throw result.error;
+		let cleanupError = null;
+		if (file && existing?.screenshot_url) {
+			const path = publicMediaPath(existing.screenshot_url);
+			if (path) {
+				const cleanup = await client.storage.from("listing-images").remove([path]);
+				cleanupError = cleanup.error;
+			}
+		}
+		resetReviewEditor();
+		await loadAdminReviews();
+		setStatus(cleanupError ? `Review saved, but old screenshot cleanup failed: ${cleanupError.message}` : "Buyer review saved.", cleanupError ? "error" : "success");
+	} catch (error) {
+		if (uploadedUrl) {
+			const path = publicMediaPath(uploadedUrl);
+			if (path) await client.storage.from("listing-images").remove([path]);
+		}
+		setStatus(`Could not save buyer review: ${error.message}`, "error");
+	} finally {
+		isReviewSaving = false;
+		reviewForm.querySelectorAll("input, select, textarea, button").forEach((control) => { control.disabled = false; });
+	}
+});
+reviewRows.addEventListener("click", async (event) => {
+	const button = event.target.closest("[data-review-action]");
+	if (!button) return;
+	const review = currentReviews.find((item) => item.id === button.dataset.reviewId);
+	if (!review) return;
+	const action = button.dataset.reviewAction;
+	if (action === "edit") {
+		editReview(review.id);
+		return;
+	}
+	if (action === "delete" && !window.confirm(`Delete the review from "${review.name}"? This cannot be undone.`)) return;
+	button.disabled = true;
+	try {
+		if (action === "toggle") {
+			const { error } = await client.from("buyer_reviews").update({ is_visible: !review.is_visible, updated_at: new Date().toISOString() }).eq("id", review.id);
+			if (error) throw error;
+		} else if (action === "delete") {
+			const { error } = await client.from("buyer_reviews").delete().eq("id", review.id);
+			if (error) throw error;
+			const path = publicMediaPath(review.screenshot_url || "");
+			if (path) {
+				const cleanup = await client.storage.from("listing-images").remove([path]);
+				if (cleanup.error) throw cleanup.error;
+			}
+		}
+		await loadAdminReviews();
+		setStatus(action === "toggle" ? `Review ${review.is_visible ? "hidden" : "published"}.` : "Review deleted.", "success");
+	} catch (error) {
+		setStatus(`Could not ${action} buyer review: ${error.message}`, "error");
+	} finally {
+		button.disabled = false;
+	}
+});
 inboxes.addEventListener("click", async (event) => {
 	const button = event.target.closest("[data-save-message]");
 	if (!button) return;
@@ -349,7 +753,6 @@ listingForm.addEventListener("submit", async (event) => {
 	let uploadedUrls = [];
 	setStatus("Saving listing...");
 	try {
-		const reviews = [readReview(values, 1), readReview(values, 2)].filter(Boolean);
 		uploadedUrls = files.length ? await uploadMedia(files, id) : [];
 		const listingImages = files.length ? uploadedUrls : currentImages;
 		const listing = {
@@ -370,7 +773,6 @@ listingForm.addEventListener("submit", async (event) => {
 			description: String(values.get("description")).trim(),
 			includes: String(values.get("includes")).split("\n").map((item) => item.trim()).filter(Boolean),
 			questions: String(values.get("questions")).split("\n").map((item) => item.trim()).filter(Boolean),
-			reviews,
 			status: values.get("status"),
 			is_new_today: values.get("is_new_today") === "on",
 			sort_order: Number(values.get("sort_order")) || 0,
