@@ -11,6 +11,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
+    <script src="theme.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="supabase-config.js"></script>
     <script src="admin.js" defer></script>
@@ -70,6 +71,7 @@
                     <label class="admin-field-wide">Quick questions<textarea name="questions" rows="2" placeholder="Is it still available?&#10;Can you share current screenshots?"></textarea><span class="admin-help">One chip per line. Each opens WhatsApp with that question filled in.</span></label>
                     <label>Status<select name="status"><option value="draft">Draft (private)</option><option value="active">Available</option><option value="reserved">Reserved</option><option value="sold">Sold</option></select></label>
                     <label class="admin-checkbox"><input name="is_new_today" type="checkbox"> Mark as new today</label>
+                    <label class="admin-checkbox"><input name="is_verified" type="checkbox"> Verified seller <span class="admin-help">Only after you have personally checked this seller.</span></label>
                     <label>Sort order<input name="sort_order" type="number" step="1" value="0"></label>
                     <label class="admin-field-wide">Listing photos and videos<input name="images" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" multiple><span class="admin-help">Selecting media replaces the current set. Add up to 3 photos/videos in display order. Photos max 8 MB; videos max 50 MB. Supported: JPG, PNG, WebP, MP4, WebM, MOV.</span></label>
                     <div class="admin-field-wide admin-existing-images" id="existing-images"></div>
@@ -85,6 +87,18 @@
                     <select id="admin-status-filter"><option value="all">All statuses</option><option value="active">Available</option><option value="reserved">Reserved</option><option value="draft">Draft</option><option value="sold">Sold</option></select>
                 </div>
                 <div class="admin-listing-rows" id="admin-listing-rows"></div>
+            </section>
+            <section class="admin-analytics" id="admin-analytics" aria-labelledby="admin-analytics-title">
+                <div class="admin-section-heading"><div><p class="eyebrow eyebrow-dark">LISTING INTEREST</p><h2 id="admin-analytics-title">Sales stats</h2></div></div>
+                <div class="analytics-summary">
+                    <div><strong id="analytics-total-views">0</strong><span>listing views</span></div>
+                    <div><strong id="analytics-total-taps">0</strong><span>WhatsApp taps</span></div>
+                </div>
+                <div class="analytics-leaders">
+                    <section><h3>Most viewed</h3><div id="analytics-most-viewed"></div></section>
+                    <section><h3>Most WhatsApp interest</h3><div id="analytics-most-contacted"></div></section>
+                </div>
+                <p class="admin-help">Counts are aggregate totals only. No visitor identity or message content is collected.</p>
             </section>
         </div>
 

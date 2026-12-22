@@ -11,6 +11,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
+    <script src="theme.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="supabase-config.js"></script>
     <script src="script.js" defer></script>
@@ -87,6 +88,14 @@
             </div>
 
             <div class="results-row"><p><span id="result-count">0</span> accounts <span class="results-divider">/</span> <span class="results-muted">Curated for the next chapter</span></p><p class="currency-note">Prices shown per listing</p></div>
+            <section class="squad-week" id="squad-of-week" aria-labelledby="squad-week-title" hidden>
+                <div>
+                    <p class="eyebrow">SQUAD OF THE WEEK <span class="heading-line"></span></p>
+                    <h2 id="squad-week-name"></h2>
+                    <p id="squad-week-meta"></p>
+                </div>
+                <button class="button button-lime" id="squad-week-view" type="button">View squad <span aria-hidden="true">↗</span></button>
+            </section>
             <p class="market-status" id="market-status" role="status" aria-live="polite" hidden></p>
             <section class="recent-section" id="recently-viewed-section" aria-labelledby="recently-viewed-title" hidden>
                 <div class="recent-heading"><h2 id="recently-viewed-title">Recently viewed</h2><button type="button" id="clear-recent">Clear</button></div>

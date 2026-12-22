@@ -201,6 +201,7 @@ async function verifyUploadedMedia(id) {
 		error.statusCode = 409;
 		throw error;
 	}
+	const fingerprints = [];
 	for (const file of submission.media_metadata) {
 		const infoResponse = await supabaseFetch(`/storage/v1/object/info/${PRIVATE_BUCKET}/${encodedPath(file.path)}`);
 		const info = await readJson(infoResponse);
@@ -212,14 +213,22 @@ async function verifyUploadedMedia(id) {
 			error.statusCode = 400;
 			throw error;
 		}
+		if (file.isImage) {
+			const imageResponse = await supabaseFetch(`/storage/v1/object/${PRIVATE_BUCKET}/${encodedPath(file.path)}`);
+			if (!imageResponse.ok) throw new Error(`Could not verify uploaded image (${imageResponse.status}).`);
+			const imageBytes = Buffer.from(await imageResponse.arrayBuffer());
+			if (imageBytes.length !== Number(file.size)) throw new Error("Uploaded image size changed during verification.");
+			fingerprints.push({
+				path: file.path,
+				sha256: crypto.createHash("sha256").update(imageBytes).digest("hex")
+			});
+		}
 	}
-	const updateResponse = await supabaseFetch(`/rest/v1/account_submissions?id=eq.${encodeURIComponent(id)}&status=eq.uploading`, {
-		method: "PATCH",
-		headers: { Prefer: "return=minimal" },
-		body: JSON.stringify({ status: "pending" })
+	const finalizeResponse = await supabaseFetch("/rest/v1/rpc/finalize_account_submission", {
+		method: "POST",
+		body: JSON.stringify({ p_submission_id: id, p_fingerprints: fingerprints })
 	});
-	await readJson(updateResponse);
-	return { ok: true };
+	return readJson(finalizeResponse);
 }
 
 module.exports = async function handler(req, res) {

@@ -1,4 +1,4 @@
-const CACHE_NAME = "touchline-market-shell-v2";
+const CACHE_NAME = "touchline-market-shell-v3";
 const APP_SHELL = [
 	"./",
 	"./index.html",
@@ -11,6 +11,7 @@ const APP_SHELL = [
 	"./sell.js",
 	"./reviews.js",
 	"./pwa.js",
+	"./theme.js",
 	"./supabase-config.js",
 	"./manifest.webmanifest",
 	"./touchline-icon.svg",
@@ -31,6 +32,7 @@ const ASSET_PATHS = new Set([
 	"/sell.js",
 	"/reviews.js",
 	"/pwa.js",
+	"/theme.js",
 	"/supabase-config.js",
 	"/manifest.webmanifest",
 	"/touchline-icon.svg",
@@ -118,4 +120,34 @@ self.addEventListener("fetch", (event) => {
 	} else if (request.destination === "font" && url.hostname === "fonts.gstatic.com") {
 		event.respondWith(cacheableFont(request));
 	}
+});
+
+self.addEventListener("push", (event) => {
+	let payload = {};
+	try {
+		payload = event.data ? event.data.json() : {};
+	} catch (error) {
+		console.error("Push notification payload could not be read:", error);
+	}
+	const listingId = String(payload.listingId || "");
+	const options = {
+		body: String(payload.body || "A new account is available on Touchline Market."),
+		icon: "./touchline-icon-192.svg",
+		badge: "./touchline-icon-192.svg",
+		data: { listingId },
+		...(payload.image ? { image: payload.image } : {})
+	};
+	event.waitUntil(self.registration.showNotification(String(payload.title || "New Touchline listing"), options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+	event.notification.close();
+	const listingId = String(event.notification.data?.listingId || "");
+	const target = new URL("./market.html", self.registration.scope);
+	if (listingId) target.searchParams.set("listing", listingId);
+	event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+		const existing = clients.find((client) => new URL(client.url).origin === self.location.origin);
+		if (existing) return existing.navigate(target.href).then(() => existing.focus());
+		return self.clients.openWindow(target.href);
+	}));
 });

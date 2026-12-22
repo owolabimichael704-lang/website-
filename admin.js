@@ -5,6 +5,7 @@ const workspace = document.querySelector("#admin-workspace");
 const inboxes = document.querySelector("#admin-inboxes");
 const statsPanel = document.querySelector("#marketplace-stats-panel");
 const moderationPanel = document.querySelector("#admin-moderation");
+const analyticsPanel = document.querySelector("#admin-analytics");
 const statsForm = document.querySelector("#marketplace-settings-form");
 const submissionsList = document.querySelector("#submission-list");
 const submissionFilter = document.querySelector("#submission-status-filter");
@@ -26,6 +27,7 @@ let client = null;
 let currentListings = [];
 let currentSubmissions = [];
 let currentReviews = [];
+let currentAnalytics = [];
 let currentImages = [];
 let originalImages = [];
 let isSaving = false;
@@ -57,6 +59,23 @@ function normalizeWhatsAppNumber(value) {
 	return digits;
 }
 
+async function notifySubscribersOfListing(listingId) {
+	const { data: { session }, error: sessionError } = await client.auth.getSession();
+	if (sessionError) throw sessionError;
+	if (!session?.access_token) throw new Error("Admin session is missing. Sign in again before sending notifications.");
+	const response = await fetch("./api/push", {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			Authorization: `Bearer ${session.access_token}`
+		},
+		body: JSON.stringify({ action: "notify-listing", listingId })
+	});
+	const result = await response.json();
+	if (!response.ok) throw new Error(result.error || "Push notification could not be sent.");
+	return result;
+}
+
 function setStatus(message, kind = "") {
 	statusMessage.textContent = message;
 	statusMessage.dataset.kind = kind;
@@ -71,6 +90,7 @@ function showLogin(message = "") {
 	inboxes.hidden = true;
 	statsPanel.hidden = true;
 	moderationPanel.hidden = true;
+	analyticsPanel.hidden = true;
 	loginPanel.hidden = false;
 	signoutButton.hidden = true;
 	if (message) setStatus(message);
@@ -82,6 +102,7 @@ function showWorkspace() {
 	inboxes.hidden = false;
 	statsPanel.hidden = false;
 	moderationPanel.hidden = false;
+	analyticsPanel.hidden = false;
 	signoutButton.hidden = false;
 }
 
@@ -132,6 +153,7 @@ async function loadListings() {
 	const auxiliaryLoads = await Promise.all([
 		loadInbox(),
 		loadMarketplaceStats(),
+		loadAdminAnalytics(),
 		loadContactSettings(),
 		loadSubmissions(),
 		loadAdminReviews()
@@ -192,7 +214,7 @@ function renderSubmissions() {
 			: "";
 		const rejection = submission.rejection_reason ? `<p class="submission-rejection"><strong>Rejection reason:</strong> ${escapeHtml(submission.rejection_reason)}</p>` : "";
 		return `<article class="submission-card" data-submission-id="${escapeHtml(submission.id)}">
-			<div class="submission-card-heading"><div><p class="eyebrow eyebrow-dark">${escapeHtml(submission.status)}</p><h3>${escapeHtml(submission.name)}</h3><span>${escapeHtml(submission.platform)} · ${formatAdminPrice(submission.price)} · ${submission.rating ? `${Number(submission.rating).toLocaleString()} squad rating` : "Rating not provided"}</span></div><time datetime="${escapeHtml(submission.created_at)}">${escapeHtml(new Date(submission.created_at).toLocaleString())}</time></div>
+			<div class="submission-card-heading"><div><p class="eyebrow eyebrow-dark">${escapeHtml(submission.status)}</p><h3>${escapeHtml(submission.name)}${Number(submission.duplicate_image_count) ? ` <span class="duplicate-warning">Duplicate screenshot match</span>` : ""}</h3><span>${escapeHtml(submission.platform)} · ${formatAdminPrice(submission.price)} · ${submission.rating ? `${Number(submission.rating).toLocaleString()} squad rating` : "Rating not provided"}</span>${Number(submission.duplicate_image_count) ? `<p class="duplicate-warning-copy">${Number(submission.duplicate_image_count)} screenshot${Number(submission.duplicate_image_count) === 1 ? "" : "s"} exactly match an earlier submission${submission.duplicate_of ? ` (${escapeHtml(String(submission.duplicate_of).slice(0, 8))})` : ""}. Review the seller carefully; matching files alone do not prove fraud.</p>` : ""}</div><time datetime="${escapeHtml(submission.created_at)}">${escapeHtml(new Date(submission.created_at).toLocaleString())}</time></div>
 			<p>${escapeHtml(submission.description || "No description provided.")}</p>
 			<div class="submission-private-contact"><strong>${escapeHtml(submission.seller_name)}</strong><a href="mailto:${escapeHtml(submission.seller_email)}">${escapeHtml(submission.seller_email)}</a><a href="https://wa.me/${escapeHtml(normalizeWhatsAppNumber(submission.seller_whatsapp))}" target="_blank" rel="noopener noreferrer">${escapeHtml(submission.seller_whatsapp)}</a></div>
 			<div class="submission-media-gallery">${images}${video}</div>${rejection}
@@ -204,7 +226,7 @@ function renderSubmissions() {
 
 async function loadSubmissions() {
 	const { data, error } = await client.from("account_submissions")
-		.select("id, name, platform, rating, description, price, seller_name, seller_email, seller_whatsapp, images, video_path, status, rejection_reason, created_at, listing_id")
+		.select("id, name, platform, rating, description, price, seller_name, seller_email, seller_whatsapp, images, video_path, status, rejection_reason, created_at, listing_id, duplicate_of, duplicate_image_count")
 		.in("status", ["pending", "approved", "rejected"])
 		.order("created_at", { ascending: false })
 		.limit(200);
@@ -236,6 +258,33 @@ async function loadSubmissions() {
 		signedVideo: submission.video_path ? mediaUrls.get(submission.video_path) || "" : ""
 	}));
 	renderSubmissions();
+	return true;
+}
+
+function renderAdminAnalytics() {
+	const totalViews = currentAnalytics.reduce((total, item) => total + Number(item.view_count || 0), 0);
+	const totalTaps = currentAnalytics.reduce((total, item) => total + Number(item.whatsapp_taps || 0), 0);
+	document.querySelector("#analytics-total-views").textContent = totalViews.toLocaleString();
+	document.querySelector("#analytics-total-taps").textContent = totalTaps.toLocaleString();
+	const renderLeaders = (sortKey) => {
+		const leaders = [...currentAnalytics].sort((left, right) => Number(right[sortKey] || 0) - Number(left[sortKey] || 0)).filter((item) => Number(item[sortKey] || 0) > 0).slice(0, 5);
+		return leaders.length ? leaders.map((item) => {
+			const listing = currentListings.find((candidate) => candidate.id === item.listing_id);
+			return listing ? `<p><strong>${escapeHtml(listing.name)}</strong><span>${Number(item[sortKey]).toLocaleString()} ${sortKey === "view_count" ? "views" : "taps"}</span></p>` : "";
+		}).join("") : `<p class="admin-help">No interest recorded yet.</p>`;
+	};
+	document.querySelector("#analytics-most-viewed").innerHTML = renderLeaders("view_count");
+	document.querySelector("#analytics-most-contacted").innerHTML = renderLeaders("whatsapp_taps");
+}
+
+async function loadAdminAnalytics() {
+	const { data, error } = await client.rpc("get_listing_interest_stats");
+	if (error) {
+		setStatus(`Could not load sales interest stats: ${error.message}`, "error");
+		return false;
+	}
+	currentAnalytics = data || [];
+	renderAdminAnalytics();
 	return true;
 }
 
@@ -348,7 +397,12 @@ async function approveSubmission(submission, values = null) {
 		throw error;
 	}
 	await loadListings();
-	setStatus("Submission approved and added to the market.", "success");
+	try {
+		const notification = await notifySubscribersOfListing(listingId);
+		setStatus(`Submission approved. Sent notifications to ${notification.sent} subscriber${notification.sent === 1 ? "" : "s"}${notification.failed ? `; ${notification.failed} delivery${notification.failed === 1 ? "" : "ies"} failed` : ""}.`, notification.failed ? "error" : "success");
+	} catch (error) {
+		setStatus(`Submission approved and added to the market, but push notifications failed: ${error.message}`, "error");
+	}
 }
 
 async function rejectSubmission(submission) {
@@ -425,6 +479,7 @@ function editListing(id) {
 	listingForm.elements.questions.value = (listing.questions || ["Is it still available?", "Can you share current screenshots?"]).join("\n");
 	listingForm.elements.status.value = listing.status;
 	listingForm.elements.is_new_today.checked = Boolean(listing.is_new_today);
+	listingForm.elements.is_verified.checked = Boolean(listing.is_verified);
 	listingForm.elements.sort_order.value = listing.sort_order || 0;
 	listingForm.elements.images.value = "";
 	currentImages = listing.images || [];
@@ -736,6 +791,8 @@ listingForm.addEventListener("submit", async (event) => {
 	if (!client || isSaving) return;
 	const values = new FormData(listingForm);
 	const id = values.get("id") || crypto.randomUUID();
+	const previousListing = currentListings.find((item) => item.id === id);
+	const shouldNotify = values.get("status") === "active" && previousListing?.status !== "active";
 	const files = Array.from(values.getAll("images")).filter((value) => value instanceof File && value.size > 0);
 	const previousImages = originalImages;
 	if (files.length > 3) {
@@ -775,6 +832,7 @@ listingForm.addEventListener("submit", async (event) => {
 			questions: String(values.get("questions")).split("\n").map((item) => item.trim()).filter(Boolean),
 			status: values.get("status"),
 			is_new_today: values.get("is_new_today") === "on",
+			is_verified: values.get("is_verified") === "on",
 			sort_order: Number(values.get("sort_order")) || 0,
 			images: listingImages,
 			updated_at: new Date().toISOString()
@@ -792,7 +850,18 @@ listingForm.addEventListener("submit", async (event) => {
 		}
 		resetEditor();
 		await loadListings();
-		setStatus(imageCleanupWarning ? "Listing saved, but old image files could not all be removed." : "Listing saved and market updated.", imageCleanupWarning ? "error" : "success");
+		let notificationWarning = "";
+		if (shouldNotify) {
+			try {
+				const notification = await notifySubscribersOfListing(id);
+				if (notification.failed) notificationWarning = ` ${notification.failed} push delivery${notification.failed === 1 ? "" : "ies"} failed.`;
+				else if (notification.sent) notificationWarning = ` Notified ${notification.sent} subscriber${notification.sent === 1 ? "" : "s"}.`;
+			} catch (error) {
+				notificationWarning = ` Push notification failed: ${error.message}`;
+			}
+		}
+		const saveWarning = imageCleanupWarning ? "Listing saved, but old image files could not all be removed." : "Listing saved and market updated.";
+		setStatus(`${saveWarning}${notificationWarning}`, imageCleanupWarning || notificationWarning.includes("failed") ? "error" : "success");
 	} catch (error) {
 		const uploadedPaths = uploadedUrls.map(publicMediaPath).filter(Boolean);
 		if (uploadedPaths.length) await client.storage.from("listing-images").remove(uploadedPaths);

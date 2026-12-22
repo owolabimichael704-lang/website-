@@ -114,6 +114,66 @@ function getValueScore(listing) {
 	return Number(listing.rating) / (price / 1000);
 }
 
+function getPriceAssessment(listing) {
+	if (!listing.rating || (listing.currency || "NGN") !== "NGN") return null;
+	const comparablePrices = listings
+		.filter((candidate) => candidate.id !== listing.id
+			&& candidate.status === "active"
+			&& candidate.platform === listing.platform
+			&& (candidate.currency || "NGN") === "NGN"
+			&& Number(candidate.rating) > 0
+			&& Math.abs(Number(candidate.rating) - Number(listing.rating)) / Number(listing.rating) <= 0.05)
+		.map((candidate) => Number(candidate.price))
+		.filter((price) => Number.isFinite(price) && price > 0)
+		.sort((left, right) => left - right);
+	if (comparablePrices.length < 3) return null;
+	const middle = Math.floor(comparablePrices.length / 2);
+	const median = comparablePrices.length % 2
+		? comparablePrices[middle]
+		: (comparablePrices[middle - 1] + comparablePrices[middle]) / 2;
+	const ratio = Number(listing.price) / median;
+	const label = ratio <= 0.85 ? "Low" : ratio <= 1.15 ? "Fair" : "High";
+	return { median, ratio, label, position: Math.max(0, Math.min(100, ratio * 50)) };
+}
+
+function renderValueMeter(listing) {
+	const assessment = getPriceAssessment(listing);
+	if (!assessment) return `<p class="value-meter-unavailable">Price comparison needs at least 3 similar active NGN accounts.</p>`;
+	return `<div class="value-meter" role="img" aria-label="${assessment.label} price compared with similar ${escapeHtml(listing.platform)} squads">
+		<div class="value-meter-heading"><span>Account value meter</span><strong class="value-${assessment.label.toLowerCase()}">${assessment.label} price</strong></div>
+		<div class="value-meter-track"><span style="width:${assessment.position}%"></span></div>
+		<p>Compared with a ${formatPrice({ price: assessment.median, currency: "NGN" })} median for similar squads</p>
+	</div>`;
+}
+
+function renderSquadOfWeek() {
+	const section = document.querySelector("#squad-of-week");
+	if (!section) return;
+	const featured = listings.filter((listing) => listing.status === "active" && Number(listing.rating) > 0)
+		.sort((left, right) => Number(right.rating) - Number(left.rating))[0];
+	if (!featured) {
+		section.hidden = true;
+		return;
+	}
+	section.hidden = false;
+	document.querySelector("#squad-week-name").textContent = featured.name;
+	document.querySelector("#squad-week-meta").textContent = `${featured.platform} · ${Number(featured.rating).toLocaleString()} squad rating · ${formatPrice(featured)}`;
+	document.querySelector("#squad-week-view").dataset.id = featured.id;
+}
+
+function getListingWhatsAppNumber(listing) {
+	return normalizeWhatsAppNumber(marketplaceSettings.contact_target === "owner"
+		? marketplaceSettings.owner_whatsapp_number || ownerWhatsAppNumber
+		: listing.whatsapp_number || marketplaceSettings.owner_whatsapp_number || ownerWhatsAppNumber);
+}
+
+function recordWhatsAppTap(listingId) {
+	if (!supabaseClient || !listingId) return;
+	void supabaseClient.rpc("increment_listing_whatsapp_tap", { p_listing_id: listingId }).then(({ error }) => {
+		if (error) console.error("Could not record listing WhatsApp interest:", error.message);
+	});
+}
+
 function renderRecentlyViewed() {
 	const section = document.querySelector("#recently-viewed-section");
 	const container = document.querySelector("#recently-viewed");
@@ -126,13 +186,22 @@ function renderRecentlyViewed() {
 async function shareListing(id) {
 	const listing = listings.find((item) => item.id === id);
 	if (!listing) return;
-	const url = new URL("market.html", window.location.href);
-	url.searchParams.set("listing", listing.id);
+	const url = new URL("api/share", window.location.href);
+	url.searchParams.set("id", listing.id);
 	try {
+		if (navigator.share) {
+			await navigator.share({ title: `${listing.name} | Touchline Market`, text: `${listing.name} · ${formatPrice(listing)}`, url: url.href });
+			setMarketStatus("Listing shared with its preview.", "success");
+			return;
+		}
 		await navigator.clipboard.writeText(url.href);
-		setMarketStatus("Listing link copied.", "success");
+		setMarketStatus("Share link copied with its listing preview.", "success");
 	} catch {
-		window.prompt("Copy this listing link", url.href);
+		if (await navigator.clipboard?.writeText?.(url.href).then(() => true).catch(() => false)) {
+			setMarketStatus("Share link copied with its listing preview.", "success");
+		} else {
+			window.prompt("Copy this listing preview link", url.href);
+		}
 	}
 }
 
@@ -236,6 +305,7 @@ function renderListings() {
 	const archiveListings = selectedStatus === "sold" ? filtered : listings.filter((listing) => listing.status === "sold");
 	const marketListings = selectedStatus === "sold" ? [] : filtered.filter((listing) => listing.status !== "sold");
 	document.querySelector("#result-count").textContent = selectedStatus === "sold" ? archiveListings.length : marketListings.length;
+	renderSquadOfWeek();
 	listingGrid.innerHTML = marketListings.map((listing, index) => `
 		<article class="listing-card${listing.status === "sold" ? " is-sold" : ""}" style="animation-delay:${Math.min(index * 55, 220)}ms">
 			<div class="card-image">
@@ -256,13 +326,13 @@ function renderListings() {
 				${Number(listing.previous_price) > Number(listing.price) ? `<span class="price-dropped-badge">PRICE DROPPED ↓ was ${formatPrice({ price: listing.previous_price, currency: listing.currency })}</span>` : ""}
 				<p class="card-description">${escapeHtml(listing.description)}</p>
 				<div class="player-list">${listing.players.map((player) => `<span class="player-chip">${escapeHtml(player)}</span>`).join("")}</div>
-				<div class="listing-signals"><span>${getValueScore(listing) === null ? "Value score unavailable" : `${getValueScore(listing).toFixed(1)} rating points per ₦1k`}</span><span>${escapeHtml(listing.seller_name || "Independent seller")} · replies ${escapeHtml(listing.seller_reply_time || "time varies")}</span></div>
+				<div class="listing-signals">${renderValueMeter(listing)}<span>${escapeHtml(listing.seller_name || "Independent seller")}${listing.is_verified ? ` <span class="verified-seller">✔️ Verified</span>` : ""} · replies ${escapeHtml(listing.seller_reply_time || "time varies")}</span></div>
 				<div class="card-footer">
 					<div><span class="price-label">ASKING PRICE</span><strong class="card-price">${formatPrice(listing)}</strong></div>
 					<div class="card-actions">
 						<button class="details-button" type="button" data-action="details" data-id="${listing.id}">Details</button>
 						<button class="share-button" type="button" data-action="share" data-id="${listing.id}" aria-label="Share ${escapeHtml(listing.name)}" title="Copy listing link">🔗</button>
-						${listing.status === "sold" ? `<span class="whatsapp-button is-disabled" aria-disabled="true">Sold</span>` : `<a class="whatsapp-button" href="${createWhatsAppUrl([listing])}" target="_blank" rel="noopener noreferrer" aria-label="Message the owner about ${escapeHtml(listing.name)} on WhatsApp">WhatsApp <span aria-hidden="true">↗</span></a>`}
+						${listing.status === "sold" ? `<span class="whatsapp-button is-disabled" aria-disabled="true">Sold</span>` : `<a class="whatsapp-button" data-whatsapp-listing-id="${escapeHtml(listing.id)}" href="${createWhatsAppUrl([listing])}" target="_blank" rel="noopener noreferrer" aria-label="Message the owner about ${escapeHtml(listing.name)} on WhatsApp">WhatsApp <span aria-hidden="true">↗</span></a>`}
 					</div>
 				</div>
 			</div>
@@ -330,17 +400,40 @@ function renderDetails(id) {
 		<div class="detail-hero"><div class="detail-image-track" aria-label="${listing.isDemo ? "Sample " : "Seller-provided "}account photos and videos for ${escapeHtml(listing.name)}">${images.map((media, index) => isVideoUrl(media) ? `<video class="detail-video" src="${escapeHtml(media)}" controls playsinline preload="metadata" aria-label="Account video ${index + 1} for ${escapeHtml(listing.name)}"></video>` : `<button class="image-preview-trigger" type="button" data-action="preview" data-id="${escapeHtml(listing.id)}" data-image-index="${index}" aria-label="View image ${index + 1} for ${escapeHtml(listing.name)}"><img src="${escapeHtml(media)}" alt="${listing.isDemo ? "Sample " : "Seller-provided "}eFootball account squad lineup" loading="lazy"></button>`).join("") || `<p class="detail-no-image">No account media provided.</p>`}</div><span class="detail-score">${listing.rating ? `★ ${Number(listing.rating).toLocaleString()} SQUAD RATING` : "SQUAD RATING NOT PROVIDED"}</span></div>
 		<p class="dialog-lede">${escapeHtml(listing.description)}</p>
 		<div class="detail-metrics"><div><span>Platform</span><strong>${escapeHtml(listing.platform)}</strong></div><div><span>Squad type</span><strong>${escapeHtml(listing.condition)}</strong></div><div><span>Profile</span><strong>${escapeHtml(listing.record)}</strong></div></div>
+		${renderValueMeter(listing)}
 		<p class="eyebrow eyebrow-dark">STANDOUT PLAYERS</p>
 		<div class="detail-players">${listing.players.map((player) => `<span class="player-chip">${escapeHtml(player)}</span>`).join("")}</div>
 		<p class="eyebrow eyebrow-dark">WHAT'S INCLUDED</p>
 		<ul class="included-list">${includedItems.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
-		<div class="seller-detail"><strong>${escapeHtml(listing.seller_name || "Independent seller")}</strong><span>Replies ${escapeHtml(listing.seller_reply_time || "time varies")}</span><span>👁️ ${formatViewCount(listing.view_count)}</span></div>
+		<div class="seller-detail"><strong>${escapeHtml(listing.seller_name || "Independent seller")}${listing.is_verified ? ` <span class="verified-seller">✔️ Verified</span>` : ""}</strong><span>Replies ${escapeHtml(listing.seller_reply_time || "time varies")}</span><span>👁️ ${formatViewCount(listing.view_count)}</span></div>
 		<div class="question-chips"><span>Quick question</span>${questions.map((question) => `<button type="button" data-action="ask" data-question="${escapeHtml(question)}">${escapeHtml(question)}</button>`).join("")}</div>
-		<div class="detail-actions"><div><span class="price-label">ASKING PRICE</span><strong>${formatPrice(listing)}</strong></div>${listing.status === "sold" ? `<span class="sold-notice">Sold</span>` : `<a class="button button-lime" href="${createWhatsAppUrl([listing])}" target="_blank" rel="noopener noreferrer">Message owner on WhatsApp <span aria-hidden="true">↗</span></a>`}</div>
-		<div class="detail-utilities"><button type="button" data-action="share" data-id="${escapeHtml(listing.id)}">🔗 Share listing</button><button type="button" data-action="report" data-id="${escapeHtml(listing.id)}">Report listing</button></div>
+		<div class="detail-actions"><div><span class="price-label">ASKING PRICE</span><strong>${formatPrice(listing)}</strong></div>${listing.status === "sold" ? `<span class="sold-notice">Sold</span>` : `<a class="button button-lime" data-whatsapp-listing-id="${escapeHtml(listing.id)}" href="${createWhatsAppUrl([listing])}" target="_blank" rel="noopener noreferrer">Message owner on WhatsApp <span aria-hidden="true">↗</span></a>`}</div>
+		<div class="detail-utilities"><button type="button" data-action="share" data-id="${escapeHtml(listing.id)}">🔗 Share listing</button><button type="button" data-action="channel-post" data-id="${escapeHtml(listing.id)}">📣 Create channel post</button><button type="button" data-action="report" data-id="${escapeHtml(listing.id)}">Report listing</button></div>
 		<p class="listing-updated">${escapeHtml(formatListingUpdate(listing))} · ${listing.isDemo ? "Example content, not a verified offer" : "Images and details supplied by the seller"}</p>
 		<p class="small-print">This site does not process payments or verify ownership. Account transfers may be restricted by the game's terms and can carry a risk of losing access. Confirm details and applicable rules with care; never share passwords or verification codes.</p>`);
 	dialog.dataset.listingId = listing.id;
+}
+
+function renderChannelPost(id) {
+	const listing = listings.find((item) => item.id === id);
+	if (!listing) return;
+	const phone = getListingWhatsAppNumber(listing);
+	const contactUrl = `https://wa.me/${phone}`;
+	const caption = [
+		`⚽ ${listing.name} — eFootball account`,
+		`${listing.platform}${listing.rating ? ` · Squad rating ${Number(listing.rating).toLocaleString()}` : ""}`,
+		`Asking price: ${formatPrice(listing)}`,
+		`Contact: ${contactUrl}`,
+		"View details on Touchline Market:"
+	].join("\n");
+	const shareUrl = new URL("api/share", window.location.href);
+	shareUrl.searchParams.set("id", listing.id);
+	showDialog(`<p class="eyebrow eyebrow-dark">READY FOR YOUR CHANNEL</p><h2 id="dialog-title">Share the squad<em>.</em></h2>
+		<div class="channel-post-card">${listing.images?.[0] && !isVideoUrl(listing.images[0]) ? `<img src="${escapeHtml(listing.images[0])}" alt="Preview image for ${escapeHtml(listing.name)}">` : ""}<div><span>TOUCHLINE MARKET · ACCOUNT SPOTLIGHT</span><h3>${escapeHtml(listing.name)}</h3><p>${escapeHtml(listing.platform)}${listing.rating ? ` · ★ ${Number(listing.rating).toLocaleString()}` : ""}</p><strong>${escapeHtml(formatPrice(listing))}</strong><a href="${escapeHtml(shareUrl.href)}" target="_blank" rel="noopener noreferrer">VIEW LISTING ↗</a></div></div>
+		<label class="channel-caption-label">Caption<textarea readonly rows="6">${escapeHtml(`${caption}\n${shareUrl.href}`)}</textarea></label>
+		<button class="button button-lime" type="button" data-action="copy-caption">Copy caption</button>
+		<p class="small-print">This is a preview card. Screenshot it or use your Canva design for a channel image.</p>`);
+	dialog.dataset.caption = `${caption}\n${shareUrl.href}`;
 }
 
 function renderReportForm(id) {
@@ -404,6 +497,7 @@ listingGrid.addEventListener("click", (event) => {
 	if (button.dataset.action === "toggle") toggleShortlist(button.dataset.id);
 	if (button.dataset.action === "details") renderDetails(button.dataset.id);
 	if (button.dataset.action === "share") shareListing(button.dataset.id);
+	if (button.dataset.action === "channel-post") renderChannelPost(button.dataset.id);
 	if (button.dataset.action === "preview") renderMediaPreview(listings.find((listing) => listing.id === button.dataset.id), Number(button.dataset.imageIndex || 0));
 });
 
@@ -412,11 +506,20 @@ document.querySelector("#sold-archive-row").addEventListener("click", (event) =>
 	if (button) renderDetails(button.dataset.id);
 });
 
-dialogContent.addEventListener("click", (event) => {
+dialogContent.addEventListener("click", async (event) => {
 	const button = event.target.closest("[data-action]");
 	if (!button) return;
 	if (button.dataset.action === "remove") toggleShortlist(button.dataset.id);
 	if (button.dataset.action === "share") shareListing(button.dataset.id);
+	if (button.dataset.action === "channel-post") renderChannelPost(button.dataset.id);
+	if (button.dataset.action === "copy-caption") {
+		try {
+			await navigator.clipboard.writeText(dialog.dataset.caption || "");
+			button.textContent = "Caption copied";
+		} catch (error) {
+			setMarketStatus(`Could not copy caption: ${error.message}`, "error");
+		}
+	}
 	if (button.dataset.action === "ask") {
 		const listing = listings.find((item) => item.id === dialog.dataset.listingId);
 		if (listing && listing.status !== "sold") window.open(createWhatsAppUrl([listing], false, `${button.dataset.question}\n\nListing: ${listing.name} (${listing.platform})`), "_blank", "noopener,noreferrer");
@@ -428,6 +531,11 @@ dialogContent.addEventListener("click", (event) => {
 		const listing = listings.find((item) => item.id === dialog.dataset.previewListingId);
 		if (listing) renderMediaPreview(listing, Number(dialog.dataset.previewIndex) + Number(button.dataset.step));
 	}
+});
+
+document.addEventListener("click", (event) => {
+	const contactLink = event.target.closest("[data-whatsapp-listing-id]");
+	if (contactLink) recordWhatsAppTap(contactLink.dataset.whatsappListingId);
 });
 
 dialogContent.addEventListener("submit", (event) => {

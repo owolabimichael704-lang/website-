@@ -42,6 +42,96 @@ window.addEventListener("appinstalled", () => {
 	}
 });
 
+const pushButton = document.createElement("button");
+pushButton.className = "push-opt-in";
+pushButton.type = "button";
+pushButton.hidden = true;
+pushButton.textContent = "Enable notifications";
+pushButton.setAttribute("aria-label", "Enable new listing notifications");
+document.querySelector(".site-header")?.insertBefore(pushButton, installButton || document.querySelector(".shortlist-nav"));
+
+function decodeApplicationServerKey(encodedKey) {
+	const padding = "=".repeat((4 - encodedKey.length % 4) % 4);
+	const base64 = (encodedKey + padding).replace(/-/g, "+").replace(/_/g, "/");
+	return Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+}
+
+async function postPushAction(action, subscription) {
+	const response = await fetch("./api/push", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ action, subscription })
+	});
+	const result = await response.json();
+	if (!response.ok) throw new Error(result.error || "Push notification request failed.");
+	return result;
+}
+
+async function refreshPushButton() {
+	if (!isInstalledApp() || !("PushManager" in window) || !("Notification" in window)) {
+		pushButton.hidden = true;
+		return;
+	}
+	try {
+		const response = await fetch("./api/push", { cache: "no-store" });
+		if (!response.ok) {
+			pushButton.hidden = true;
+			return;
+		}
+		const { publicKey } = await response.json();
+		if (!publicKey) {
+			pushButton.hidden = true;
+			return;
+		}
+		const registration = await navigator.serviceWorker.ready;
+		const subscription = await registration.pushManager.getSubscription();
+		pushButton.hidden = false;
+		pushButton.textContent = subscription ? "Notifications on" : "Enable notifications";
+		pushButton.setAttribute("aria-pressed", String(Boolean(subscription)));
+	} catch (error) {
+		console.error("Push notification status could not be loaded:", error);
+		pushButton.hidden = true;
+	}
+}
+
+pushButton.addEventListener("click", async () => {
+	pushButton.disabled = true;
+	const previousText = pushButton.textContent;
+	pushButton.textContent = "Updating...";
+	try {
+		const response = await fetch("./api/push", { cache: "no-store" });
+		const config = await response.json();
+		if (!response.ok || !config.publicKey) throw new Error(config.error || "Push notifications are not configured.");
+		const registration = await navigator.serviceWorker.ready;
+		const current = await registration.pushManager.getSubscription();
+		if (current) {
+			await postPushAction("unsubscribe", current.toJSON());
+			await current.unsubscribe();
+			pushButton.textContent = "Notifications off";
+			pushButton.setAttribute("aria-pressed", "false");
+			return;
+		}
+		let permission = Notification.permission;
+		if (permission === "default") permission = await Notification.requestPermission();
+		if (permission !== "granted") throw new Error("Allow notifications in your browser settings to receive new listing alerts.");
+		const subscription = await registration.pushManager.subscribe({
+			userVisibleOnly: true,
+			applicationServerKey: decodeApplicationServerKey(config.publicKey)
+		});
+		await postPushAction("subscribe", subscription.toJSON());
+		pushButton.textContent = "Notifications on";
+		pushButton.setAttribute("aria-pressed", "true");
+	} catch (error) {
+		pushButton.textContent = previousText;
+		window.alert(error.message || "Notifications could not be enabled.");
+	} finally {
+		pushButton.disabled = false;
+	}
+});
+
+window.matchMedia("(display-mode: standalone)").addEventListener?.("change", () => void refreshPushButton());
+void refreshPushButton();
+
 if (menuButton && mainNavigation) {
 	menuButton.addEventListener("click", () => {
 		const isOpen = menuButton.getAttribute("aria-expanded") === "true";
