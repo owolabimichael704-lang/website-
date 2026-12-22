@@ -1,5 +1,3 @@
-const webpush = require("web-push");
-
 const response = (res, status, body) => {
 	res.status(status)
 		.setHeader("Content-Type", "application/json; charset=utf-8")
@@ -88,6 +86,8 @@ async function notifyNewListing(listingId) {
 		throw error;
 	}
 	const subscriptions = await supabaseFetch("/rest/v1/push_subscriptions?select=id,endpoint,p256dh,auth");
+	const webpushModule = await import("web-push");
+	const webpush = webpushModule.default || webpushModule;
 	webpush.setVapidDetails(subject, publicKey, privateKey);
 	const payload = JSON.stringify({
 		title: "A new squad is on the market",
